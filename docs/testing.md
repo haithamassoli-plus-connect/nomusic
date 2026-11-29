@@ -56,10 +56,15 @@ bridge, and the separation as shipped: `model.js` on the bundled ONNX Runtime,
 which must agree with `reference.py` (the same separation in Python) to 60 dB,
 and must keep a synthetic voice (SDR of at least 14 dB) while removing music
 heard on its own (to -60 dB or less). The second check catches what parity
-cannot: a setting or a retrained model that moves both sides. Its limits are
-this build's numbers less a margin; a change that misses them needs listening
-before the limits move. The media fixtures in `tests/unit/fixtures` are
-generated audio (`make-fixtures.sh`).
+cannot: a setting or a retrained model that moves both sides. A third holds
+the documented weak spot, quiet music under speech: one window (11 s) of the
+same voice with the music 20 and 30 dB below it. The music is put through the
+mix's masks to measure how much of it is kept; this build keeps it at -8.0 and
+-2.7 dB (limits -7 and -2), with a voice SDR of 23.2 and 28.6 dB (limits 22
+and 27). Showing the model its input 6 dB quieter passes the first two floors
+but fails this one. The limits are this build's numbers less a margin; a
+change that misses them needs listening before the limits move. The media
+fixtures in `tests/unit/fixtures` are generated audio (`make-fixtures.sh`).
 
 ## Test media
 

@@ -43,27 +43,33 @@ function readWav(path) {
 }
 
 // Separates the audio window by window on the fixed grid, as the tab worker does.
+// Each of `parts` (such as the music in the audio) is also put through the
+// audio's masks, and comes back after the audio's result.
 let model = null;
-async function separate({ left, right }) {
+async function separate(audio, ...parts) {
   model ??= import("../../extension/model.js").then(({ createModel }) => createModel());
   const shipped = await model;
-  const n = left.length;
-  const out = { left: new Float32Array(n + WINDOW_SAMPLES), right: new Float32Array(n + WINDOW_SAMPLES) };
+  const n = audio.left.length;
+  const outs = [audio, ...parts].map(() => ({ left: new Float32Array(n + WINDOW_SAMPLES), right: new Float32Array(n + WINDOW_SAMPLES) }));
   for (let k = 0, start = 0; start < n; k++, start += STRIDE_SAMPLES) {
-    const l = new Float32Array(WINDOW_SAMPLES);
-    const r = new Float32Array(WINDOW_SAMPLES);
-    l.set(left.subarray(start, start + WINDOW_SAMPLES));
-    r.set(right.subarray(start, start + WINDOW_SAMPLES));
-    const { spec, magnitude } = analyze(l, r);
-    const { mask } = await shipped.run(magnitude, 0);
-    const vocals = synthesize(spec, mask);
-    applyFades([vocals.left, vocals.right], k);
-    for (let i = 0; i < WINDOW_SAMPLES; i++) {
-      out.left[start + i] += vocals.left[i];
-      out.right[start + i] += vocals.right[i];
+    let mask = null;
+    for (const [j, { left, right }] of [audio, ...parts].entries()) {
+      const l = new Float32Array(WINDOW_SAMPLES);
+      const r = new Float32Array(WINDOW_SAMPLES);
+      l.set(left.subarray(start, start + WINDOW_SAMPLES));
+      r.set(right.subarray(start, start + WINDOW_SAMPLES));
+      const { spec, magnitude } = analyze(l, r);
+      mask ??= (await shipped.run(magnitude, 0)).mask;
+      const vocals = synthesize(spec, mask);
+      applyFades([vocals.left, vocals.right], k);
+      for (let i = 0; i < WINDOW_SAMPLES; i++) {
+        outs[j].left[start + i] += vocals.left[i];
+        outs[j].right[start + i] += vocals.right[i];
+      }
     }
   }
-  return { left: out.left.subarray(0, n), right: out.right.subarray(0, n) };
+  const results = outs.map((out) => ({ left: out.left.subarray(0, n), right: out.right.subarray(0, n) }));
+  return parts.length ? results : results[0];
 }
 
 // Energy of a - b·scale over both channels (b may be null).
@@ -130,6 +136,35 @@ test("the separation keeps the voice and removes most of the music", { skip, tim
     t.diagnostic(`voice SDR ${voiceSdr.toFixed(1)} dB (the mix: ${db(energy(voice) / energy(music)).toFixed(1)} dB), music alone kept at ${musicKept.toFixed(1)} dB`);
     assert.ok(voiceSdr >= 14, `voice SDR ${voiceSdr.toFixed(1)} dB`);
     assert.ok(musicKept <= -60, `music alone kept at ${musicKept.toFixed(1)} dB`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Quiet music under speech is the documented weak spot: music on its own goes,
+// but where the voice opens the mask, the music under it gets through too. One
+// window of the same voice and music is mixed with the music 20 and 30 dB below
+// the voice, and the music is put through the mix's masks to measure how much
+// of it is kept. (The output minus the voice cannot show this: at 30 dB, the
+// voice's own distortion outweighs the music left.) The limits are this build's
+// numbers less a margin, as above.
+test("quiet music under speech is still turned down", { skip, timeout: 300000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "musicless-quiet-"));
+  try {
+    const [mixWav, voiceWav, musicWav] = ["mix", "voice", "music"].map((name) => join(dir, `${name}.wav`));
+    execFileSync(PYTHON, [join(TESTS, "synth.py"), mixWav, "11", "--music-db", "0", "--voice-only", voiceWav, "--music-only", musicWav]);
+    const [voice, music] = [voiceWav, musicWav].map(readWav);
+    for (const [below, minVoiceSdr, maxMusicKept] of [[20, 22, -7], [30, 27, -2]]) {
+      const gain = Math.sqrt(energy(voice) / energy(music)) * 10 ** (-below / 20);
+      const quiet = { left: music.left.map((x) => gain * x), right: music.right.map((x) => gain * x) };
+      const mix = { left: voice.left.map((x, i) => x + quiet.left[i]), right: voice.right.map((x, i) => x + quiet.right[i]) };
+      const [separated, musicLeft] = await separate(mix, quiet);
+      const voiceSdr = db(energy(voice) / energy(separated, voice));
+      const musicKept = db(energy(musicLeft) / energy(quiet));
+      t.diagnostic(`music ${below} dB below the voice: voice SDR ${voiceSdr.toFixed(1)} dB, music kept at ${musicKept.toFixed(1)} dB`);
+      assert.ok(voiceSdr >= minVoiceSdr, `music ${below} dB below: voice SDR ${voiceSdr.toFixed(1)} dB`);
+      assert.ok(musicKept <= maxMusicKept, `music ${below} dB below: music kept at ${musicKept.toFixed(1)} dB`);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
