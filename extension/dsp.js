@@ -22,7 +22,9 @@ class FFT {
     }
   }
 
-  // In-place complex FFT; inverse is unscaled.
+  // In-place complex FFT; inverse is unscaled. The radix-2 stages are done two
+  // at a time (blocks of `size`, then of 2 * size), which halves the passes
+  // over the arrays; n must be a power of 4.
   run(re, im, inverse) {
     const { n, rev, cos, sin } = this;
     for (let i = 0; i < n; i++) {
@@ -33,19 +35,37 @@ class FFT {
       }
     }
     const sign = inverse ? -1 : 1;
-    for (let size = 2; size <= n; size <<= 1) {
+    for (let size = 2; size < n; size <<= 2) {
       const half = size >> 1;
       const step = n / size;
-      for (let start = 0; start < n; start += size) {
-        for (let j = 0, k = 0; j < half; j++, k += step) {
-          const a = start + j;
+      for (let j = 0; j < half; j++) {
+        const c1 = cos[j * step];
+        const s1 = sign * sin[j * step];
+        const c2 = cos[(j * step) >> 1];
+        const s2 = sign * sin[(j * step) >> 1];
+        // The second stage's other pair turns a quarter further: w2 times -i (or i).
+        const c3 = -sign * s2;
+        const s3 = sign * c2;
+        for (let a = j; a < n; a += 2 * size) {
           const b = a + half;
-          const c = cos[k];
-          const s = sign * sin[k];
-          const tr = re[b] * c + im[b] * s;
-          const ti = im[b] * c - re[b] * s;
-          re[b] = re[a] - tr; im[b] = im[a] - ti;
-          re[a] += tr; im[a] += ti;
+          const c = a + size;
+          const d = c + half;
+          let tr = re[b] * c1 + im[b] * s1;
+          let ti = im[b] * c1 - re[b] * s1;
+          const ar = re[a] + tr, ai = im[a] + ti;
+          const br = re[a] - tr, bi = im[a] - ti;
+          tr = re[d] * c1 + im[d] * s1;
+          ti = im[d] * c1 - re[d] * s1;
+          const cr = re[c] + tr, ci = im[c] + ti;
+          const dr = re[c] - tr, di = im[c] - ti;
+          tr = cr * c2 + ci * s2;
+          ti = ci * c2 - cr * s2;
+          re[a] = ar + tr; im[a] = ai + ti;
+          re[c] = ar - tr; im[c] = ai - ti;
+          tr = dr * c3 + di * s3;
+          ti = di * c3 - dr * s3;
+          re[b] = br + tr; im[b] = bi + ti;
+          re[d] = br - tr; im[d] = bi - ti;
         }
       }
     }
@@ -96,27 +116,39 @@ export function analyze(left, right) {
       spec[2 * plane + at] = rr;
       spec[3 * plane + at] = ri;
       if (f < FRAMES) {
-        magnitude[at] = Math.hypot(lr, li) * gain;
-        magnitude[FRAMES * BINS + at] = Math.hypot(rr, ri) * gain;
+        magnitude[at] = Math.sqrt(lr * lr + li * li) * gain;
+        magnitude[FRAMES * BINS + at] = Math.sqrt(rr * rr + ri * ri) * gain;
       }
     }
   }
   return { spec, magnitude };
 }
 
+// Overlap-add normalization: one over the sum of the squared windows at each
+// sample, and the synthesis window with the inverse FFT's 1 / N_FFT folded in.
+const inverseWeight = new Float64Array(WINDOW_SAMPLES);
+for (let f = 0; f <= FRAMES; f++) {
+  for (let i = 0; i < N_FFT; i++) {
+    const at = f * HOP - HALF + i;
+    if (at >= 0 && at < WINDOW_SAMPLES) inverseWeight[at] += hann[i] * hann[i];
+  }
+}
+for (let i = 0; i < WINDOW_SAMPLES; i++) inverseWeight[i] = inverseWeight[i] > 1e-11 ? 1 / inverseWeight[i] : 1;
+const synthesisWindow = hann.map((w) => w / N_FFT);
+
 // Apply the vocal mask (2, 1, FRAMES, BINS) and inverse-STFT back to audio.
 // Returns the whole window for each channel.
 export function synthesize(spec, mask) {
   const frames = FRAMES + 1;
   const plane = frames * BINS;
-  const outLeft = new Float64Array(WINDOW_SAMPLES);
-  const outRight = new Float64Array(WINDOW_SAMPLES);
-  const weight = new Float64Array(WINDOW_SAMPLES);
+  const left = new Float32Array(WINDOW_SAMPLES);
+  const right = new Float32Array(WINDOW_SAMPLES);
   const re = new Float64Array(N_FFT);
   const im = new Float64Array(N_FFT);
   for (let f = 0; f < frames; f++) {
-    re.fill(0);
-    im.fill(0);
+    // Only the bins below BINS and their mirrors are set: clear the rest of the last frame's result.
+    re.fill(0, BINS, N_FFT - BINS + 1);
+    im.fill(0, BINS, N_FFT - BINS + 1);
     const maskFrame = Math.min(f, FRAMES - 1);
     for (let k = 0; k < BINS; k++) {
       const at = f * BINS + k;
@@ -136,21 +168,15 @@ export function synthesize(spec, mask) {
     }
     fft.run(re, im, true);
     const origin = f * HOP - HALF;
-    for (let i = 0; i < N_FFT; i++) {
-      const at = origin + i;
-      if (at < 0 || at >= WINDOW_SAMPLES) continue;
-      const w = hann[i];
-      outLeft[at] += (re[i] / N_FFT) * w;
-      outRight[at] += (im[i] / N_FFT) * w;
-      weight[at] += w * w;
+    for (let i = Math.max(0, -origin); i < Math.min(N_FFT, WINDOW_SAMPLES - origin); i++) {
+      const w = synthesisWindow[i];
+      left[origin + i] += re[i] * w;
+      right[origin + i] += im[i] * w;
     }
   }
-  const left = new Float32Array(WINDOW_SAMPLES);
-  const right = new Float32Array(WINDOW_SAMPLES);
   for (let i = 0; i < WINDOW_SAMPLES; i++) {
-    const w = weight[i] > 1e-11 ? weight[i] : 1;
-    left[i] = outLeft[i] / w;
-    right[i] = outRight[i] / w;
+    left[i] *= inverseWeight[i];
+    right[i] *= inverseWeight[i];
   }
   return { left, right };
 }
@@ -192,13 +218,12 @@ export function resample(channels, fromRate, fromStart, toStart, count) {
     const phase = Math.round((position - base) * PHASES);
     const kernel = phase * 2 * TAPS;
     const first = base - TAPS + 1;
+    const from = Math.max(0, -first);
+    const to = Math.min(2 * TAPS, length - first);
     for (let c = 0; c < channels.length; c++) {
       const input = channels[c];
       let sum = 0;
-      for (let j = 0; j < 2 * TAPS; j++) {
-        const at = first + j;
-        if (at >= 0 && at < length) sum += input[at] * table[kernel + j];
-      }
+      for (let j = from; j < to; j++) sum += input[first + j] * table[kernel + j];
       out[c][n] = sum;
     }
   }
