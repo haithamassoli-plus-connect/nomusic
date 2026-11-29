@@ -1,6 +1,6 @@
 // landing/audio/engine/model.js on a stand-in for ONNX Runtime Web: each
 // InferenceSession.create() takes the next factory from globalThis.sessions
-// (the separator first, then the detector).
+// (the detector first, then the separator), and fetch() returns the detector file.
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
@@ -15,40 +15,74 @@ registerHooks({
 });
 const { createModel } = await import('../../landing/audio/engine/model.js');
 
+const file = async () => new Uint8Array();
 const scores = value => ({ data: new Float32Array(64).fill(value), dims: [1, 64] });
 const separator = () => ({ run: async () => ({ y: { data: 'separated' } }) });
 const detector = (...outputs) => () => ({
   run: async () => { const y = outputs.shift(); if (y instanceof Error) throw y; return { y }; },
 });
+globalThis.fetch = async () => new Response(new Uint8Array(1));
 
 test('the detector is dropped for the run once it fails or returns anything but 64 finite scores', async t => {
   t.mock.method(console, 'error', () => {});
   const bad = [new Error('run failed'), scores(NaN), scores(Infinity), { data: new Float32Array(63), dims: [1, 63] },
     { data: new Float32Array(0), dims: [1, 0] }, undefined, {}];
   for (const output of bad) {
-    globalThis.sessions = [separator, detector(scores(-2), output, scores(-2))];
-    const model = await createModel(new Uint8Array());
+    globalThis.sessions = [detector(scores(-2), output, scores(-2)), separator];
+    const model = await createModel(file);
     assert.equal(await model.score(), -2, 'a working detector scores the window');
     assert.equal(await model.score(), Infinity, `separate after ${output?.message ?? JSON.stringify(output?.dims)}`);
     assert.equal(await model.score(), Infinity, 'and every later window');
   }
-  globalThis.sessions = [separator, async () => { throw new Error('no detector'); }];
-  assert.equal(await (await createModel(new Uint8Array())).score(), Infinity, 'a detector that fails to load');
+  globalThis.sessions = [async () => { throw new Error('no detector'); }, separator];
+  assert.equal(await (await createModel(file)).score(), Infinity, 'a detector that fails to load');
+  t.mock.method(globalThis, 'fetch', async () => new Response('Not found', { status: 404 }));
+  globalThis.sessions = [detector(scores(-2)), separator];
+  assert.equal(await (await createModel(file)).score(), Infinity, 'a detector file that is missing');
 });
 
 test('a detector that never finishes loading is dropped after a minute', async t => {
   t.mock.method(console, 'error', () => {});
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  globalThis.sessions = [separator, () => new Promise(() => {})];
-  const pending = createModel(new Uint8Array());
+  t.mock.method(globalThis, 'fetch', () => new Promise(() => {}));
+  globalThis.sessions = [separator];
+  const pending = createModel(file);
   await new Promise(resolve => setImmediate(resolve));
   t.mock.timers.tick(60_000);
   assert.equal(await (await pending).score(), Infinity);
 });
 
-test('errors of the separation model are not caught', async () => {
-  globalThis.sessions = [() => ({ run: async () => { throw new Error('separator failed'); } }), detector(scores(1))];
-  const model = await createModel(new Uint8Array());
+test('the separation model is loaded only when a window needs it, and only once', async () => {
+  let loads = 0;
+  const counted = async () => { loads++; return new Uint8Array(); };
+  // A file without music: the detector skips every window.
+  globalThis.sessions = [detector(scores(-2), scores(-2), scores(-2)), separator];
+  let model = await createModel(counted);
+  for (let i = 0; i < 3; i++) assert.equal(await model.score(), -2);
+  assert.equal(loads, 0, 'no music, no model');
+  assert.equal(globalThis.sessions.length, 1, 'no separation session either');
+  // Music from the third window: loaded there, then reused.
+  globalThis.sessions = [detector(scores(-2), scores(-2), scores(1), scores(1)), separator];
+  model = await createModel(counted);
+  assert.equal(await model.score(), -2);
+  assert.equal(await model.score(), -2);
+  assert.equal(loads, 0);
+  assert.equal(await model.score(), 1);
+  const [first, second] = await Promise.all([model.load(), model.load()]);
+  assert.equal(first, second, 'calls at the same time share one session');
+  assert.equal(await model.run(new Float32Array()), 'separated');
+  assert.equal(await model.score(), 1);
+  assert.equal(await model.run(new Float32Array()), 'separated');
+  assert.equal(loads, 1, 'downloaded once');
+  assert.equal(globalThis.sessions.length, 0);
+});
+
+test('errors of loading or running the separation model are not caught', async () => {
+  globalThis.sessions = [detector(scores(1))];
+  const download = Object.assign(new Error('model-download'), { code: 'model-download' });
+  await assert.rejects((await createModel(async () => { throw download; })).run(new Float32Array()), download);
+  globalThis.sessions = [detector(scores(1)), () => ({ run: async () => { throw new Error('separator failed'); } })];
+  const model = await createModel(file);
   assert.equal(await model.score(), 1);
   await assert.rejects(model.run(new Float32Array()), /separator failed/);
 });

@@ -32,28 +32,34 @@ self.onmessage = async ({ data }) => {
       report('preflight');
       await prepareEncoder(info);
       await preflight(track, info);
-      stage = 'model-download';
-      const bytes = await getModel(report);
       report('initialize');
       stage = 'runtime';
       // Copied verbatim with its vendor directory by build.mjs. Dynamic loading
       // keeps ONNX Runtime off the initial page and the file-selection path.
       const { createModel } = await import(new URL('../engine/model.js', import.meta.url).href);
-      const model = await createModel(bytes);
+      // The detector loads now; the separation model, from the cache or R2,
+      // only when the first window needs it (below).
+      const model = await createModel(async () => {
+        stage = 'model-download';
+        const bytes = await getModel(report);
+        report('initialize');
+        stage = 'runtime';
+        return bytes;
+      });
       stage = 'processing';
       const { output, source, target } = makeOutput(info);
       try {
         await output.start();
         const total = Math.round(info.duration * RATE);
         const windows = Math.ceil(total / STRIDE_SAMPLES);
-        const started = performance.now();
+        let started = performance.now();
         // Windows without music keep their audio as it is; only the others pay
         // for the separation model, which takes nearly all the time. A window is
         // separated when the detector finds music likely (score >= 0; Infinity
         // without a working detector), and after a window the model changed,
         // since music often fades out across windows (tests/website_reference.py
         // mirrors both rules).
-        let tail, carry = false, separated = 0, changedWindows = 0;
+        let tail, carry = false, separated = 0, changedWindows = 0, percent = 0, remaining = null;
         report('processing', 0);
         for (let k = 0, start = 0; start < total; k++, start += STRIDE_SAMPLES) {
           let voices = await readWindow(track, info, start);
@@ -63,7 +69,14 @@ self.onmessage = async ({ data }) => {
           const separate = carry || score >= 0;
           carry = false;
           if (separate) {
-            separated++;
+            if (!separated++) {
+              // The first window to separate loads the model, outside the estimate.
+              const loading = performance.now();
+              await model.load();
+              started += performance.now() - loading;
+              stage = 'processing';
+              report('processing', percent, remaining);
+            }
             const { left, right } = synthesize(await model.run(spectrum));
             const output = info.channels === 1 ? [left] : [left, right];
             if (changed(voices, output)) { changedWindows++; carry = true; }
@@ -74,8 +87,9 @@ self.onmessage = async ({ data }) => {
           await encode(source, voices, start, Math.min(STRIDE_SAMPLES, total - start));
           // The average window so far predicts the rest. Windows without music
           // are much faster, so the estimate follows the share of music so far.
-          const remaining = (performance.now() - started) / 1000 / (k + 1) * (windows - k - 1);
-          report('processing', Math.min(100, Math.floor((start + STRIDE_SAMPLES) / total * 100)), remaining);
+          remaining = (performance.now() - started) / 1000 / (k + 1) * (windows - k - 1);
+          percent = Math.min(100, Math.floor((start + STRIDE_SAMPLES) / total * 100));
+          report('processing', percent, remaining);
         }
         stage = 'export';
         report('export');

@@ -135,9 +135,10 @@ await page.evaluateOnNewDocument(() => {
         self.fetch = async (...args) => {
           const url = String(args[0]);
           self.postMessage({type: 'test-fetch', url});
-          if (url.endsWith('.onnx') && mode.holdModel) return new Promise(() => {});
-          if (url.endsWith('.onnx') && mode.failModel) return new Response('Network failure', {status: 503});
-          if (url.endsWith('.onnx') && mode.badModel) return new Response('Damaged bytes');
+          const model = url.includes('/models/musicless-');
+          if (model && mode.holdModel) return new Promise(() => {});
+          if (model && mode.failModel) return new Response('Network failure', {status: 503});
+          if (model && mode.badModel) return new Response('Damaged bytes');
           if (url.endsWith('/detector.onnx') && mode.noDetector) return new Response('Not found', {status: 404});
           if (url.endsWith('/detector.onnx') && mode.brokenDetector) {
             // The detector with its input renamed: its session loads, but every run fails.
@@ -323,10 +324,16 @@ try {
 
   // Windows without music skip the model and keep their audio: of the four
   // windows, the model separates the two of the last 12 s, which have music.
+  // It is downloaded there, once, after the first windows are done.
+  await clearCache();
   await clearEvents();
   assert.equal((await choose('voice-then-music.mp3')).state, 'ready');
   await submit();
-  const done = (await events()).find(event => event.type === 'done');
+  const late = await events();
+  assert.equal(late.filter(event => event.type === 'test-fetch' && event.url === MODEL_URL).length, 1, 'The model is downloaded once');
+  assert.ok(late.findIndex(event => event.phase === 'processing' && event.percent > 0) < late.findIndex(event => event.phase === 'download'),
+    'The model is downloaded only when a window needs it');
+  const done = late.find(event => event.type === 'done');
   assert.deepEqual([done.windows, done.separated], [4, 2], 'Only the windows with music use the model');
   assert.ok(done.changedWindows > 0, 'The model removed the music');
   assert.ok(!(await state(['done'])).text.includes('We didn’t find any music'), 'The detector found music');
@@ -528,7 +535,17 @@ assert np.abs(got-expected).max() < 1e-3, np.abs(got-expected).max()
   assert.ok((await state(['error'])).text.includes('incomplete or damaged'));
   console.log('PASS model integrity rejection');
 
+  // With the model's download blocked, a file without music still finishes:
+  // it never asks for the model.
+  await clearCache();
+  await clearEvents();
   await mode({ holdModel: true });
+  assert.equal((await choose('voice.m4a')).state, 'ready');
+  await submit();
+  assert.ok(!(await events()).some(event => event.type === 'test-fetch' && event.url === MODEL_URL || event.phase === 'download'),
+    'A file without music never downloads the model');
+  await page.click('[data-action=reset]');
+  console.log('PASS a file without music never downloads the model');
   await choose('mono.mp3');
   await page.click('[data-action=run]');
   await page.waitForFunction(() => document.querySelector('.audio-status-heading')?.textContent.includes('Downloading'));

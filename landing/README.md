@@ -52,7 +52,8 @@ in YouTube's privacy-enhanced player. The link below opens the video on YouTube.
 - File selection inspects the container/codec/duration with MediaBunny. Submit
   checks the output settings, lazily registers the official MediaBunny MP3 or
   AAC WASM encoder when the native encoder is unavailable, and performs a real
-  short decode/encode before downloading the model.
+  short decode/encode before loading the runtime and the music detector. The
+  model is loaded only when the first window needs it (see below).
 - The website has its own music-removal model, separate from the extension's
   Spleeter: a 47.3 MiB ONNX graph (12M float32 weights, band-split recurrent
   layers) that reads the full-band complex spectrum of a stereo window and
@@ -113,6 +114,15 @@ in YouTube's privacy-enhanced player. The link below opens the video on YouTube.
   64 finite scores, every window is separated, as before. Only when the
   detector flagged no window, so the model never ran, does the result say it
   found no music.
+- Submit loads the runtime and the detector (16 MB on a first visit). The
+  model is fetched (or read from the cache), verified as above and started
+  only on the first window the detector flags, once per run; the time left
+  leaves its loading out. A file without music never downloads it, and a file
+  whose music starts late has its first windows done before the download. On
+  a first visit over 20 Mbit/s, a 24-second voice-only file finishes in 8 s
+  instead of 31 s, and a file with music from 24 s shows its first progress
+  after 8 s instead of 30 s and finishes in the same time as before. The
+  detector's file must arrive within a minute, or every window is separated.
 - Multithreading would need cross-origin isolation headers, which would block
   the home page's YouTube player, and the model's recurrent layers gain little
   from more threads, so the tool stays single-threaded.
@@ -160,8 +170,9 @@ The landing suite builds and serves on port 8841 (override with
 and downloads the actual R2 model. Set `FIREFOX=/path/to/firefox` to run the same
 suite in Firefox instead. It uses synthetic audio to check real MP3
 and AAC M4A downloads, duration/channels, audio agreement with the Python
-reference, the music detector (a voice-only file skips the model and says so;
-in a file with music only at the end, only those windows use the model; the
+reference, the music detector (a voice-only file skips the model and says so,
+and finishes with the model's download blocked; in a file with music only at
+the end, only those windows use the model, downloaded once when they start; the
 browser and the reference give the detector the same input; a missing or
 failing detector separates every window; and, in every half second up to
 the end, before encoding, no music of a quiet bed, a short cue or music

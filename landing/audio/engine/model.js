@@ -17,26 +17,37 @@ export const SHAPE = [1, 4, 513, 2049];
 // the scores (tools/detector.py): music is likely where a score is >= 0.
 const DETECTOR_SHAPE = [1, 2, 513, 48];
 const TILES = 64;
-const DETECTOR_TIMEOUT_MS = 60_000; // 1.3 MB, after the 47 MB model already arrived
+const DETECTOR_TIMEOUT_MS = 60_000; // 1.3 MB
 const options = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
 
-// bytes: the verified model file. Resolves to { run(spectrum) -> Float32Array,
-// score(features) -> the window's highest detector score }. The detector only
-// saves time: if it doesn't load, fails or returns anything but 64 finite
-// scores, or takes over a minute to load, it is dropped for the run and every window scores Infinity, so the
-// model separates it. Errors of the separation model itself are not caught.
+// bytes: resolves to the verified model file. It is called only once, when the
+// first window needs the separation model, so a file in which the detector
+// finds no music never downloads it. Resolves to { load() -> the separation
+// session (created on the first call, which run() makes if needed),
+// run(spectrum) -> Float32Array, score(features) -> the window's highest
+// detector score }. The detector only saves time: if it doesn't load, fails or
+// returns anything but 64 finite scores, or its file takes over a minute to
+// arrive, it is dropped for the run and every window scores Infinity, so the
+// model separates it. Errors of bytes() and of the separation model itself
+// are not caught.
 export async function createModel(bytes) {
-  const session = await ort.InferenceSession.create(bytes, options);
-  // A detector download that stalls must not hold up the run either.
+  // A detector download that stalls must not hold up the run either. Only the
+  // file is timed: the runtime's WebAssembly (14 MB) loads with the first session.
   let timer;
   let detector = await Promise.race([
-    ort.InferenceSession.create(new URL('./detector.onnx', import.meta.url).href, options),
+    fetch(new URL('./detector.onnx', import.meta.url).href).then(response => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return response.arrayBuffer();
+    }),
     new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('detector load timed out')), DETECTOR_TIMEOUT_MS); }),
-  ]).catch(error => { console.error('Musicless audio: music detector unavailable', error); return null; })
-    .finally(() => clearTimeout(timer));
+  ]).finally(() => clearTimeout(timer))
+    .then(file => ort.InferenceSession.create(new Uint8Array(file), options))
+    .catch(error => { console.error('Musicless audio: music detector unavailable', error); return null; });
+  let session;
   return {
+    load: () => session ??= Promise.resolve().then(bytes).then(file => ort.InferenceSession.create(file, options)),
     async run(spectrum) {
-      const { y } = await session.run({ x: new ort.Tensor('float32', spectrum, SHAPE) });
+      const { y } = await (await this.load()).run({ x: new ort.Tensor('float32', spectrum, SHAPE) });
       return y.data;
     },
     async score(features) {

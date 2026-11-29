@@ -5,7 +5,7 @@ export async function verifyModel(bytes) {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('') === MODEL_SHA256;
 }
 
-// Only called by Submit, after decode/encode preflight. Cache eviction and private
+// Only called when the first window of a run needs the model. Cache eviction and private
 // browsing are normal: storage failures must never prevent a run.
 export async function getModel(report) {
   let cache;

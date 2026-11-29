@@ -223,4 +223,4 @@ ${head({ page: slug, title, description: plain(page.lead), assets: `<link rel="s
 const urls = Object.keys(content).flatMap(lang => ['', ...slugs].map(page => `${origin}/${lang}/${page}`));
 await writeFile(join(out, 'robots.txt'), `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);
 await writeFile(join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map(url => `<url><loc>${url}</loc></url>`).join('')}</urlset>\n`);
-console.log('Built dist/landing (static site and browser audio workers; model fetched from R2 on Submit).');
+console.log('Built dist/landing (static site and browser audio workers; model fetched from R2 when a file needs it).');
