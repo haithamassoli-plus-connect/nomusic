@@ -25,7 +25,7 @@ let model = null;
 // stream id -> { id, buffers, frames, removed, bytes, ended, duration, wanted, done, carried, replayed, playing, position }
 const streams = new Map();
 let busy = false;
-let current = null; // the job being separated
+let current = null; // the job being separated, with `abort` (an AbortController)
 const supported = new Map(); // decoder config -> whether this browser decodes it (a promise)
 
 const send = (message, transfer) => port.postMessage(message, transfer ?? []);
@@ -401,7 +401,9 @@ async function separate(stream, job) {
   const print = fingerprint(frames);
   const windowStart = chunkStart(job.k);
   const end = streamEnd(stream);
+  const { signal } = job.abort;
   const decoded = await decodeWindow(stream, frames, windowStart);
+  signal.throwIfAborted();
   const [left, right] = decoded.channels;
   // Before the captured run (after a seek) and past the media's end the window
   // is silence; the resampler already reads missing input as zeros.
@@ -418,7 +420,7 @@ async function separate(stream, job) {
   const t1 = performance.now();
   const { spec, magnitude } = analyze(left, right);
   const t2 = performance.now();
-  const { mask, ms } = await model.run(magnitude, job.priority);
+  const { mask, ms } = await model.run(magnitude, job.priority, signal);
   const t3 = performance.now();
   const vocals = synthesize(spec, mask);
   applyFades([vocals.left, vocals.right], job.k);
@@ -435,22 +437,37 @@ async function separate(stream, job) {
 
 // The most urgent separable chunk across the tab's streams: the nearest to its
 // playhead (the chunk a video is at first), a playing video's before a paused
-// one's. The shared model orders every tab's jobs by the same numbers.
+// one's. The shared model orders every tab's jobs by the same numbers. A
+// video's look-ahead waits while the chunk at its playhead waits for audio
+// (after a seek): that chunk is made as soon as its audio is there.
+const priorityOf = (stream, k) => (stream.playing ? 0 : 10) + Math.max(0, k - chunkIndex(stream.position));
+const wanted = (stream, k) => streams.get(stream.id) === stream && stream.wanted.some((w) => w.k === k);
+
 function nextJob() {
   let best = null;
   for (const stream of streams.values()) {
     if (stream.reported || stream.failed) continue;
-    const here = chunkIndex(stream.position);
     for (const { k, from } of stream.wanted) {
       if (stream.done.has(k)) continue;
       const found = ready(stream, k, from);
+      if (!found && k === chunkIndex(stream.position)) break;
       if (!found) continue;
-      const priority = (stream.playing ? 0 : 10) + Math.max(0, k - here);
+      const priority = priorityOf(stream, k);
       if (!best || priority < best.priority) best = { stream, k, priority, ...found };
       break;
     }
   }
   return best;
+}
+
+// After a seek (or another video's), the job being made gives way if its video
+// no longer wants it or another chunk is now more urgent: it stops before the
+// model or leaves the model's queue, and the worker goes on at once. A model
+// run already going cannot be stopped; its result is ignored.
+function yieldCurrent() {
+  if (!current || current.abort.signal.aborted) return;
+  const best = wanted(current.stream, current.k) && nextJob();
+  if (best === false || (best && best.priority < priorityOf(current.stream, current.k))) current.abort.abort();
 }
 
 async function pump() {
@@ -460,6 +477,7 @@ async function pump() {
     for (let job = nextJob(); job; job = nextJob()) {
       const { stream } = job;
       stream.done.set(job.k, job.cut);
+      job.abort = new AbortController();
       current = job;
       try {
         const { vocals, print, timing } = await separate(stream, job);
@@ -469,6 +487,10 @@ async function pump() {
           [vocals.left.buffer, vocals.right.buffer]);
       } catch (error) {
         if (streams.get(stream.id) !== stream || job.stale) continue;
+        if (job.abort.signal.aborted) {
+          stream.done.delete(job.k); // made later, if it is wanted again
+          continue;
+        }
         // Its session fails closed and drops it; the other streams go on.
         stream.failed = true;
         if (!stream.reported) send({ type: "error", streamId: stream.id, message: `Separation failed: ${error.message}` });
@@ -512,6 +534,7 @@ function onMessage({ data }) {
       break;
     case "drop":
       streams.delete(data.streamId);
+      yieldCurrent();
       return;
     case "entries":
       if (!stream) return;
@@ -540,6 +563,7 @@ function onMessage({ data }) {
       if (stream.replayed && stream.carried.size) check(stream);
       stream.removed = stream.removed.filter((frame) => [...stream.done.keys()].some((k) => inWindow(k, frame.time, frame.time + frame.duration)));
       evict(stream);
+      yieldCurrent();
       break;
     case "stats":
       send(stats(stream));

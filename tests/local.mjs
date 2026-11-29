@@ -13,6 +13,7 @@ import {
 } from "./harness.mjs";
 import { existsSync, readFileSync } from "node:fs";
 import { serve } from "./serve.mjs";
+import { chunkIndex } from "../extension/grid.js";
 
 const MEDIA = process.argv[2] ?? `${WORK}/media`;
 const SET = process.env.MEDIA_SET ?? "vlog";
@@ -170,6 +171,29 @@ for (const variant of VARIANTS) {
     const { ms } = await timeUntilOn(page, "after seek back");
     const a = await listen(page, `${variant}-seek-back`, 15);
     report.record(`${tag} seek back`, good(a), { resume_ms: ms, ...a });
+  });
+
+  // Chunks ahead play at once, and so do the last few behind; after quick
+  // seeks one after another, the voice comes back at the last position.
+  await step(`${tag} seeks within the chunks kept, and scrubbing`, async () => {
+    await seek(page, 60);
+    await waitFor(page, (s) => (isOn(s) && s.chunks.includes(chunkIndex(100))) || s.status === "failed", { label: "look-ahead ready" });
+    await seek(page, 100);
+    const ahead = await timeUntilOn(page, "after a seek into the look-ahead");
+    await sleep(2000);
+    const before = (await frameState(page)).holds;
+    await seek(page, 64); // three chunks back
+    const back = await timeUntilOn(page, "after a seek three chunks back");
+    const holds = back.state.holds - before;
+    for (const t of [170, 30, 200]) {
+      await seek(page, t);
+      await sleep(300);
+    }
+    await seek(page, 125);
+    const scrub = await timeUntilOn(page, "after scrubbing");
+    const a = await listen(page, `${variant}-scrub`, 10);
+    report.record(`${tag} seeks within the chunks kept, and scrubbing`, ahead.ms < 1500 && back.ms < 1500 && holds === 0 && good(a),
+      { look_ahead_ms: ahead.ms, back_ms: back.ms, holds_going_back: holds, scrub_ms: scrub.ms, ...a });
   });
 
   await step(`${tag} network stall mid-play`, async () => {

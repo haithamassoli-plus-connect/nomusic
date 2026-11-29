@@ -55,6 +55,7 @@ export function createModel() {
           for (const job of queue.splice(0)) job.reject(error);
           return;
         }
+        if (!queue.length) break; // withdrawn meanwhile
         let best = 0;
         for (let i = 1; i < queue.length; i++) if (queue[i].priority < queue[best].priority) best = i;
         const [job] = queue.splice(best, 1);
@@ -78,9 +79,17 @@ export function createModel() {
       return seconds;
     },
     // magnitude: Float32Array shaped INPUT_SHAPE. Resolves to { mask, ms }.
-    run(magnitude, priority) {
+    // Aborting `signal` withdraws a job that is still waiting; a running one finishes.
+    run(magnitude, priority, signal) {
       return new Promise((resolve, reject) => {
-        queue.push({ magnitude, priority, resolve, reject });
+        const job = { magnitude, priority, resolve, reject };
+        queue.push(job);
+        signal?.addEventListener("abort", () => {
+          const at = queue.indexOf(job);
+          if (at < 0) return;
+          queue.splice(at, 1);
+          reject(new Error("cancelled"));
+        }, { once: true });
         pump();
       });
     },

@@ -8,6 +8,7 @@ import { createModel } from "./model.js";
 const model = createModel();
 
 function serve(port) {
+  const waiting = new Map(); // run id -> AbortController, until it ends
   port.onmessage = async ({ data }) => {
     if (data?.type === "load") {
       model.load().then(
@@ -16,12 +17,18 @@ function serve(port) {
       );
     } else if (data?.type === "ping") {
       port.postMessage({ type: "pong" });
+    } else if (data?.type === "cancel") {
+      waiting.get(data.id)?.abort();
     } else if (data?.type === "run") {
+      const controller = new AbortController();
+      waiting.set(data.id, controller);
       try {
-        const { mask, ms } = await model.run(data.magnitude, data.priority);
+        const { mask, ms } = await model.run(data.magnitude, data.priority, controller.signal);
         port.postMessage({ type: "result", id: data.id, mask, ms }, [mask.buffer]);
       } catch (error) {
         port.postMessage({ type: "error", id: data.id, message: error.message });
+      } finally {
+        waiting.delete(data.id);
       }
     }
   };

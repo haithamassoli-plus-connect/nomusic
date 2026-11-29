@@ -68,9 +68,12 @@ export function connectModel(modelPort, { onReady, onFailure }) {
   return {
     failed,
     load: () => failure ? Promise.reject(failure) : ready,
-    async run(magnitude, priority) {
+    // Aborting `signal` gives the job up at once: the model drops it if it has
+    // not started it, and a result that still comes is ignored.
+    async run(magnitude, priority, signal) {
       await ready;
       if (failure) throw failure;
+      signal?.throwIfAborted();
       return new Promise((resolve, reject) => {
         const id = nextId++;
         const timer = setTimeout(() => {
@@ -79,6 +82,13 @@ export function connectModel(modelPort, { onReady, onFailure }) {
         }, RUN_TIMEOUT_MS);
         pending.set(id, { resolve, reject, timer });
         modelPort.postMessage({ type: "run", id, priority, magnitude }, [magnitude.buffer]);
+        signal?.addEventListener("abort", () => {
+          if (!pending.has(id)) return;
+          pending.delete(id);
+          clearTimeout(timer);
+          modelPort.postMessage({ type: "cancel", id });
+          reject(signal.reason);
+        }, { once: true });
       });
     },
   };

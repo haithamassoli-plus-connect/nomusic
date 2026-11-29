@@ -97,18 +97,19 @@ each block was heard) and output while the video is silent. Its offline
 references are cached next to the media, keyed by the model and
 `reference.py`, so the first run after either changes is slower.
 
-It covers starting by itself, seeking, stalls, pausing (including during a
-hold), speed changes, volume, fullscreen, the button, the next video in the
-same player, three minutes of continuous play, preparing before play, muted
-videos, the setting, the words of a video's first wait, consent through the
-real controls (the first-run page by keyboard, the popup's button, the Arabic
-page, and Back to the video from a video's button), failure recovery (Reload
-page and Play original sound; only Play original sound where nothing
-can help; a closed dialog coming back on play), two tabs sharing one model,
-capture memory on a long stream, a paused video releasing the model, the
-browser's real autoplay policy, and the extension being updated and then
-removed while a video plays (Chrome fails closed; Firefox carries on with the
-new copy, and reloads the page once Musicless is gone). In Firefox the update
+It covers starting by itself, seeking (into new audio, into the chunks kept
+ahead of and behind the playhead, and quick seeks one after another), stalls,
+pausing (including during a hold), speed changes, volume, fullscreen, the
+button, the next video in the same player, three minutes of continuous play,
+preparing before play, muted videos, the setting, the words of a video's first
+wait, consent through the real controls (the first-run page by keyboard, the
+popup's button, the Arabic page, and Back to the video from a video's button),
+failure recovery (Reload page and Play original sound; only Play original
+sound where nothing can help; a closed dialog coming back on play), two tabs
+sharing one model, capture memory on a long stream, a paused video releasing
+the model, the browser's real autoplay policy, and the extension being updated
+and then removed while a video plays (Chrome fails closed; Firefox carries on
+with the new copy, and reloads the page once Musicless is gone). In Firefox the update
 is also tried with Musicless off for the video, with automatic removal off,
 and while Musicless holds the video for the user. Each time, the stopped copy
 must be silent within a second of the new one starting, and the new one must
