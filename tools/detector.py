@@ -56,6 +56,7 @@ import tarfile
 import tempfile
 import threading
 import urllib.request
+import wave
 import zipfile
 import zlib
 from concurrent.futures import ThreadPoolExecutor
@@ -362,6 +363,9 @@ def train(shards, labels, mixes, out, epochs=16, margin=1.0, seed=0):
     import torch
     import torch.nn.functional as F
 
+    xc, _, calib = real(labels, "calib", strict=True)  # before training: the threshold needs every calibration recording
+    if not calib["must"].any():
+        raise SystemExit("calib: no confirmed music to set the threshold")
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
     device = "mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu"
@@ -393,7 +397,6 @@ def train(shards, labels, mixes, out, epochs=16, margin=1.0, seed=0):
     model.cpu().eval()
     score = lambda x: np.concatenate([model(torch.from_numpy(x[i : i + 256]).float()).detach().numpy().max(1) for i in range(0, len(x), 256)])
     xv, yv = synthetic(shards, "val")
-    xc, _, calib = real(labels, "calib")
     with torch.no_grad():
         lows = score(xv[(yv == 1).any(1)]).min(), score(xc[calib["must"]]).min()
     threshold = min(lows) - margin
@@ -414,25 +417,33 @@ def evaluate(labels, detector_path, splits="dev,calib"):
     for split in splits.split(","):
         x, _, info = real(labels, split)
         s = np.array([session.run(None, {"x": x[i : i + 1].astype(np.float32)})[0].max() for i in range(len(x))])
-        changed = info["changed"]  # as dsp.js changed() would say after separating it
-        at = {(e, int(k)): i for i, (e, k) in enumerate(zip(info["episode"], info["k"]))}
-        separated, known = np.zeros(len(s), bool), np.zeros(len(s), bool)
-        for i in sorted(range(len(s)), key=lambda i: (info["episode"][i], info["k"][i])):
-            prev = at.get((info["episode"][i], int(info["k"][i]) - 1))
-            # Without the window before, or with one whose own carry is unknown and that the model changed, the
-            # browser may carry separation into this window: separated is then a lower bound.
-            carry_known = info["k"][i] == 0 or (prev is not None and (known[prev] or not changed[prev]))
-            separated[i] = s[i] >= 0 or (prev is not None and separated[prev] and changed[prev])
-            known[i] = carry_known or s[i] >= 0
+        separated, known = gate(s, info["changed"], info["episode"], info["k"])
+        at = {(e, int(k)) for e, k, m in zip(info["episode"], info["k"], info["must"]) if m}
         must, clean = info["must"], info["clean"] & known
-        events = sum(1 for i in np.flatnonzero(must) if (info["episode"][i], int(info["k"][i]) - 1) not in at or not must[at[(info["episode"][i], int(info["k"][i]) - 1)]])
-        print(f"{split}: {len(s)} windows; music windows {must.sum()} ({events} events), missed {(must & ~separated).sum()}"
-              f" ({(must & (s < 0)).sum()} by the detector alone); clean windows skipped {np.mean(~separated[clean]):.1%} of {clean.sum()};"
-              f" possible music skipped {(info['possible'] & ~separated).sum()} of {info['possible'].sum()}")
+        events = sum(1 for i in np.flatnonzero(must) if (info["episode"][i], int(info["k"][i]) - 1) not in at)
+        # Skipped (or missed) for sure, and of unknown outcome: the carry from an unsampled window may separate them.
+        skipped = lambda w: f"{(w & ~separated & known).sum()} (+{(w & ~known).sum()} unknown) of {w.sum()}"
+        print(f"{split}: {len(s)} windows; music windows ({events} events) missed {skipped(must)}"
+              f" ({(must & (s < 0)).sum()} by the detector alone); clean windows skipped {np.mean(~separated[clean]):.1%} of {clean.sum()} ({(info['clean'] & ~known).sum()} unknown);"
+              f" possible music skipped {skipped(info['possible'])}")
         for programme in sorted(set(info["programme"])):
             p = info["programme"] == programme
             print(f"    {programme}: clean skipped {np.mean(~separated[clean & p]) if (clean & p).any() else float('nan'):.1%} of {(clean & p).sum()},"
-                  f" music missed {(must & p & ~separated).sum()} of {(must & p).sum()}, possible skipped {(info['possible'] & p & ~separated).sum()} of {(info['possible'] & p).sum()}")
+                  f" music missed {skipped(must & p)}, possible skipped {skipped(info['possible'] & p)}")
+
+
+def gate(s, changed, episode, k):
+    """Whether the worker separates each window (score >= 0, or the window before was separated and changed()), and
+    whether that is known: without the window before, or with one whose own carry is unknown and that the model
+    changed, the browser may carry separation into this window, so separated is a lower bound."""
+    at = {(e, int(j)): i for i, (e, j) in enumerate(zip(episode, k))}
+    separated, known = np.zeros(len(s), bool), np.zeros(len(s), bool)
+    for i in sorted(range(len(s)), key=lambda i: (episode[i], k[i])):
+        prev = at.get((episode[i], int(k[i]) - 1))
+        carry_known = k[i] == 0 or (prev is not None and (known[prev] or not changed[prev]))
+        separated[i] = s[i] >= 0 or (prev is not None and separated[prev] and changed[prev])
+        known[i] = carry_known or s[i] >= 0
+    return separated, known
 
 
 # Real recordings -------------------------------------------------------------
@@ -451,30 +462,52 @@ def episodes():
         return {e["id"]: e for e in __import__("json").load(f)["episodes"]}
 
 
+def download(url, path):
+    """Whole or not at all: an interrupted download leaves no file at path (urlretrieve checks the length)."""
+    if not os.path.exists(path):
+        urllib.request.urlretrieve(url, path + ".part")
+        os.replace(path + ".part", path)
+
+
 def fetch_real(data):
-    """SAT's sermons, rebuilt from their segments; PANNs' checkpoints and labels."""
+    """SAT's sermons of the manifest that are missing or unreadable, rebuilt from their segments; PANNs' checkpoints
+    and labels."""
     import soundfile as sf
 
     out = os.path.join(data, "audio")
     os.makedirs(out, exist_ok=True)
-    if not glob.glob(f"{out}/sat_*.wav"):
+
+    def readable(path):  # whole: an interrupted write can leave a header longer than the data soundfile reads
+        try:
+            with wave.open(path) as w:
+                return 0 < w.getnframes() == sf.info(path).frames
+        except Exception:
+            return False
+
+    want = [v for v in episodes() if v.startswith("sat_") and not readable(f"{out}/{v}.wav")]
+    if want:
         with tempfile.TemporaryDirectory(dir=data) as work:
-            urllib.request.urlretrieve(SAT, os.path.join(work, "sat.zip"))
+            download(SAT, os.path.join(work, "sat.zip"))
             zipfile.ZipFile(os.path.join(work, "sat.zip")).extractall(work)
             for d in glob.glob(f"{work}/*/audio dataset/sermon_*"):
+                vid = f"sat_{d.rsplit('_', 1)[1]}"
+                if vid not in want:
+                    continue
                 files = sorted(glob.glob(f"{d}/*.wav"), key=lambda p: int(os.path.basename(p).split("_")[0]))
                 parts = [sf.read(f, dtype="float32") for f in files]
                 assert len({rate for _, rate in parts}) == 1, d  # one sample rate per sermon
-                sf.write(f"{out}/sat_{d.rsplit('_', 1)[1]}.wav", np.concatenate([x for x, _ in parts]), parts[0][1])
+                sf.write(f"{out}/{vid}.part.wav", np.concatenate([x for x, _ in parts]), parts[0][1])
+                os.replace(f"{out}/{vid}.part.wav", f"{out}/{vid}.wav")
+        lost = [v for v in want if not readable(f"{out}/{v}.wav")]
+        if lost:
+            raise SystemExit(f"SAT's archive did not rebuild {', '.join(lost)}")
     panns = os.path.join(data, "panns")
     os.makedirs(panns, exist_ok=True)
     for name in (PANNS_SED, PANNS_CLIP):
-        if not os.path.exists(os.path.join(panns, name.replace("%3D", "="))):
-            urllib.request.urlretrieve(PANNS.format(name), os.path.join(panns, name.replace("%3D", "=")))
+        download(PANNS.format(name), os.path.join(panns, name.replace("%3D", "=")))
     labels = os.path.expanduser("~/panns_data/class_labels_indices.csv")  # read by panns_inference on import
-    if not os.path.exists(labels):
-        os.makedirs(os.path.dirname(labels), exist_ok=True)
-        urllib.request.urlretrieve("https://storage.googleapis.com/us_audioset/youtube_corpus/v1/csv/class_labels_indices.csv", labels)
+    os.makedirs(os.path.dirname(labels), exist_ok=True)
+    download("https://storage.googleapis.com/us_audioset/youtube_corpus/v1/csv/class_labels_indices.csv", labels)
 
 
 def istft(spec):
@@ -506,6 +539,8 @@ def pick(n, vid, split):
 
 def audio(data, vid):
     path = os.path.join(data, "audio", f"{vid}.wav")
+    if not os.path.exists(path) and vid.startswith("sat_"):
+        raise FileNotFoundError(f"{path} is missing: run fetch, which rebuilds SAT's sermons")
     if not os.path.exists(path):
         path = os.path.join(data, "audio", f"{vid}.m4a")
         if not os.path.exists(path):  # YouTube's 128 kb/s AAC, as a listener would download it
@@ -572,6 +607,10 @@ def label_one(job):
                        ("spans", np.array([10 * np.log10(np.mean(removed[:, i : i + 44100] ** 2) / mean + 1e-20) for i in range(0, N, 22050)], np.float32))]:
             rows[key].append(v)
         if changed or rng.random() < 0.02:
+            # ponytail: the judge hears the channels' mean, so music in opposite phase in the two channels would cancel
+            # (the window is then left out, not called clean). SAT is mono, and in 778 changed windows of the
+            # podcasts' held-out splits the side was 20 dB below the mid (median) and never above it by 3 dB. Keep
+            # both channels and judge each if a source ever carries wide or phase-inverted music.
             keep[f"aud_{k}"] = np.stack([resample_poly(block.mean(0), 320, 441), resample_poly(removed.mean(0), 320, 441)]).astype(np.float16)
         elif ep["split"] == "train" and seg.shape[1] == N and np.mean(removed**2) < 10**-4.5 * mean and np.abs(block).max() > 1e-3 \
                 and sum(key.startswith("clean_") for key in keep) < 8 and rng.random() < 0.3:
@@ -639,7 +678,7 @@ def judge(data, labels):
             if d["changed"][i] and scaled(a[1]) is not None:
                 p = clip.inference(scaled(a[1]))[0][0]
                 clip_music[i], clip_speech[i] = p[AS_MUSIC], p[AS_SPEECH]
-        np.savez(path[:-4] + ".judge.part.npz", **found, clip_music=clip_music, clip_speech=clip_speech)
+        np.savez(path[:-4] + ".judge.part.npz", k=d["k"], **found, clip_music=clip_music, clip_speech=clip_speech)
         os.replace(path[:-4] + ".judge.part.npz", path[:-4] + ".judge.npz")
         print(os.path.basename(path), flush=True)
 
@@ -690,10 +729,14 @@ def targets(c):
     return y
 
 
-def real(labels, split):
-    """The labelled windows of a split: features, tile targets, and classes, recordings and positions."""
+def real(labels, split, strict=False):
+    """The labelled windows of a split: features, tile targets, and classes, recordings and positions. strict: every
+    recording of the split must be labelled and judged (a calibration that leaves one out is not the manifest's)."""
     eps = episodes()
-    missing = sorted(v for v, e in eps.items() if e["split"] == split and not os.path.exists(f"{labels}/{v}.judge.npz"))
+    done = lambda v: os.path.exists(f"{labels}/{v}.npz") and os.path.exists(f"{labels}/{v}.judge.npz")
+    missing = sorted(v for v, e in eps.items() if e["split"] == split and not done(v))
+    if missing and strict:
+        raise SystemExit(f"{split}: {len(missing)} recordings not labelled and judged: {', '.join(missing)}")
     if missing:  # a recording taken down, or not yet labelled or judged: the split's numbers leave it out
         print(f"{split}: {len(missing)} recordings not labelled and judged: {', '.join(missing)}", file=sys.stderr)
     xs, ys, info = [], [], {k: [] for k in ["changed", "clean", "must", "possible", "teacher_only", "episode", "programme", "k"]}
@@ -702,6 +745,11 @@ def real(labels, split):
         if vid not in eps or eps[vid]["split"] != split or not os.path.exists(path[:-4] + ".judge.npz"):
             continue
         d, j = np.load(path), np.load(path[:-4] + ".judge.npz")
+        # ponytail: judgements written before they kept k can only be checked by which windows they scored (those whose
+        # audio the labels kept); relabelling that shifts windows but keeps that pattern passes. Rerun judge to store k.
+        kept = np.array([f"aud_{k}" in d.files for k in d["k"]])
+        if len(j["mi"]) != len(d["k"]) or (not np.array_equal(j["k"], d["k"]) if "k" in j.files else (np.isnan(j["mi"][:, 0]) == kept).any()):
+            raise SystemExit(f"{vid}: its judgement is of other windows: delete {vid}.judge.npz and run judge again")
         c = classify(d, j)
         xs.append(d["x"]), ys.append(targets(c))
         for key in ["changed", "clean", "must", "possible", "teacher_only"]:
