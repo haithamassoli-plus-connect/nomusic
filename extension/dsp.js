@@ -8,8 +8,9 @@ import { BINS, FRAMES, HOP, INPUT_RMS, MAX_INPUT_GAIN, N_FFT, RATE, WINDOW_SAMPL
 const HALF = N_FFT / 2;
 const hann = new Float64Array(N_FFT).map((_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N_FFT));
 
-class FFT {
+export class FFT {
   constructor(n) {
+    if (!(Number.isInteger(n) && n >= 4 && 4 ** Math.round(Math.log2(n) / 2) === n)) throw new Error(`FFT size ${n} is not a power of 4`); // run() pairs the radix-2 stages
     this.n = n;
     this.cos = new Float64Array(n / 2).map((_, k) => Math.cos((2 * Math.PI * k) / n));
     this.sin = new Float64Array(n / 2).map((_, k) => Math.sin((2 * Math.PI * k) / n));

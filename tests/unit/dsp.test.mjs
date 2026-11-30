@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { analyze, resample, synthesize } from "../../extension/dsp.js";
+import { analyze, FFT, resample, synthesize } from "../../extension/dsp.js";
 import { BINS, FRAMES, RATE, WINDOW_SAMPLES } from "../../extension/grid.js";
 
 const sine = (length, freq, rate, phase = 0) =>
@@ -60,4 +60,34 @@ test("reading outside the decoded audio gives silence", () => {
   const input = sine(4800, 500, 48000);
   const [out] = resample([input], 48000, 10, 0, 1000); // input starts at 10 s
   assert.ok(out.every((v) => v === 0));
+});
+
+test("a read across both ends of the input keeps every tap inside it", () => {
+  // The direct windowed-sinc sum over the input samples within 16 taps, with
+  // the resampler's 1/512 phase steps and its kernel normalization.
+  const fromRate = 48000;
+  const cutoff = (RATE / fromRate) * 0.97;
+  const weight = (x) => Math.abs(x) >= 16 ? 0 : cutoff * (x === 0 ? 1 : Math.sin(Math.PI * cutoff * x) / (Math.PI * cutoff * x)) * (0.5 + 0.5 * Math.cos((Math.PI * x) / 16));
+  let seed = 1;
+  const input = new Float32Array(40).map(() => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1);
+  const toStart = -20 / fromRate; // from before the input's start to past its end
+  const count = 80;
+  const [out] = resample([input], fromRate, 0, toStart, count);
+  let worst = 0;
+  for (let n = 0; n < count; n++) {
+    const position = (toStart + n / RATE) * fromRate;
+    const base = Math.floor(position);
+    const frac = Math.round((position - base) * 512) / 512;
+    let norm = 0;
+    for (let j = -15; j <= 16; j++) norm += weight(j - frac);
+    let sum = 0;
+    for (let i = Math.max(0, base - 15); i <= Math.min(input.length - 1, base + 16); i++) sum += input[i] * weight(i - base - frac);
+    worst = Math.max(worst, Math.abs(out[n] - sum / norm));
+  }
+  assert.ok(worst < 1e-5, `max error ${worst}`);
+});
+
+test("the FFT takes only a power of 4 of at least 4", () => {
+  for (const n of [0, 1, 2, 0.25, NaN, 2048, 8192, -4, 15.999999999999998]) assert.throws(() => new FFT(n), /not a power of 4/, String(n));
+  for (const n of [4, 16, 4096]) assert.doesNotThrow(() => new FFT(n));
 });
