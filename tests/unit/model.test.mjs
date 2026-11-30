@@ -13,7 +13,7 @@ test("a waiting job runs at the priority it was moved to", async () => {
     InferenceSession: { create: async () => ({ run: ({ x }) => { order.push(x.data.id); return new Promise((resolve) => finish.push(() => resolve({ mask: { data: [] } }))); } }) },
     Tensor: class { constructor(type, data) { this.data = data; } },
   };
-  const { createModel } = load("model.js", { ort, URL, performance, setTimeout, BINS: 1, FRAMES: 1 },
+  const { createModel } = load("model.js", { ort, URL, performance, setTimeout, MessageChannel, BINS: 1, FRAMES: 1 },
     { rewrite: (source) => source.replaceAll("import.meta.url", '"file:///x/"') });
   const model = createModel();
   const signals = [1, 2, 3].map(() => new AbortController().signal);
