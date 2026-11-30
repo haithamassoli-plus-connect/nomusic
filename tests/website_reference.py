@@ -8,6 +8,10 @@ and neighbouring windows crossfade linearly over their 2048-sample overlap.
 A small detector (landing/audio/engine/detector.onnx) scores mel bands of each
 window's spectrum first. A window goes through the model when its score is >= 0,
 or when the model changed the window before; others keep their audio.
+When the model keeps less than WIPED_DB of a window (it wipes a voice with a full
+arrangement under it), Spleeter (reference.py's front end and the extension's
+weights) separates the window too, and its output is used if it keeps more than
+VOICE_DB (landing/audio/dsp.js kept(), worker.js).
 Needs numpy and onnxruntime only. The model file is a parameter: the tests
 download it from R2 and check its hash.
 """
@@ -17,6 +21,8 @@ from pathlib import Path
 import numpy as np
 import onnxruntime as ort
 
+import reference as spleeter
+
 N_FFT, HOP = 4096, 1024
 WINDOW = 512 * HOP
 FRAMES = WINDOW // HOP + 1
@@ -24,6 +30,7 @@ OVERLAP = 2 * HOP
 STRIDE = WINDOW - OVERLAP
 SQRT_HANN = np.sqrt(0.5 - 0.5 * np.cos(2 * np.pi * np.arange(N_FFT) / N_FFT))
 _INDEX = np.arange(FRAMES)[:, None] * HOP + np.arange(N_FFT)[None, :]
+WIPED_DB, VOICE_DB = -12, -18
 _sessions = {}
 DETECTOR = Path(__file__).resolve().parent.parent / "landing/audio/engine/detector.onnx"
 
@@ -80,9 +87,26 @@ def istft(spec):
     return out[:, N_FFT // 2 : N_FFT // 2 + WINDOW] / np.where(weight > 1e-11, weight, 1)
 
 
-def voices(stereo, model, gate=True):
+def kept(block, y):
+    """The energy of y against block, in dB."""
+    return 10 * np.log10((np.sum(y**2) + 1e-20) / (np.sum(block**2) + 1e-20))
+
+
+def keep_voice(block, model):
+    """Spleeter's vocals of a (2, WINDOW) block, with the Spleeter file `model`."""
+    if model not in _sessions:
+        _sessions[model] = ort.InferenceSession(str(model), providers=["CPUExecutionProvider"])
+    spec = spleeter.stft(block)
+    gain = np.clip(spleeter.INPUT_RMS / (np.sqrt((block**2).mean()) + 1e-9), 1 / spleeter.MAX_INPUT_GAIN, spleeter.MAX_INPUT_GAIN)
+    magnitude = (np.abs(spec[:, None, : spleeter.FRAMES]) * gain).astype(np.float32)
+    mask = _sessions[model].run(None, {"x": magnitude})[0][:, 0]
+    return spleeter.istft(spec * np.concatenate([mask, mask[:, -1:]], axis=1))
+
+
+def voices(stereo, model, gate=True, voice=spleeter.MODEL):
     """(samples, 2) float audio at 44.1 kHz -> the audio without the music, same shape.
-    gate=False separates every window without the detector, as the tool did before it."""
+    gate=False separates every window without the detector, as the tool did before it.
+    voice: the Spleeter file for windows the model wipes, or None to keep the model's output."""
     if model not in _sessions:
         _sessions[model] = ort.InferenceSession(model, providers=["CPUExecutionProvider"])
     x = np.asarray(stereo, np.float64).T
@@ -99,6 +123,10 @@ def voices(stereo, model, gate=True):
         if not gate or carry or score(planes) >= 0:
             y = _sessions[model].run(None, {"x": planes[None]})[0][0].astype(np.float64)
             y = istft(np.stack([y[0] + 1j * y[1], y[2] + 1j * y[3]]))
+            if voice is not None and kept(block, y) < WIPED_DB:
+                v = keep_voice(block, voice)
+                if kept(block, v) > VOICE_DB:
+                    y = v
             carry = changed(block, y)
         else:
             y, carry = block.copy(), False

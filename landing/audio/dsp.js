@@ -136,6 +136,27 @@ export function musicFeatures(x) {
   return Float32Array.from(power, p => Math.min(20, Math.max(-100, 10 * Math.log10(p / reference + 1e-12))) / 20);
 }
 
+// The website model keeps a voice on its own, but wipes a whole window when a
+// full arrangement plays under the voice (most songs, and speech under loud
+// music). When it keeps less than WIPED_DB of a window, the worker separates the
+// window with Spleeter too, and uses that when it keeps more than VOICE_DB.
+// Pure music stays below VOICE_DB in Spleeter's output too (tests/website_reference.py
+// mirrors the rule; the thresholds come from MUSDB18, podcasts and instrumentals).
+export const WIPED_DB = -12;
+export const VOICE_DB = -18;
+
+// The energy of `output` against `input` (the exported channels, one or two), in dB.
+export function kept(input, output) {
+  let before = 0, after = 0;
+  for (let c = 0; c < input.length; c++) {
+    for (let i = 0; i < input[c].length; i++) {
+      before += input[c][i] * input[c][i];
+      after += output[c][i] * output[c][i];
+    }
+  }
+  return 10 * Math.log10((after + 1e-20) / (before + 1e-20));
+}
+
 // Whether the model changed a window: the energy it removed, over the whole
 // window (-40 dB) or in any second of it (-35 dB, seconds every half second),
 // relative to the window's mean energy. Clean speech loses less; music far more.

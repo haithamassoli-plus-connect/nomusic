@@ -6,7 +6,7 @@ export const audioCopy = {
     limits: 'Up to 10 minutes · 100 MB', choose: 'Choose audio file',
     local: 'Your files stay on your device.',
     change: 'Change', ready: 'Ready to process', output: 'Your download will also be an {format} file.',
-    remove: 'Remove music', first: 'The first run downloads about 16 MB of tools, and about 47 MB more the first time a file has music. They’re reused when available.',
+    remove: 'Remove music', first: 'The first run downloads about 16 MB of tools, and about 47 MB more the first time a file has music (and about 38 MB more for a voice over loud music, as in most songs). They’re reused when available.',
     checking: 'Checking your file', checkingCopy: 'Checking the audio format and what this browser supports.',
     preflight: 'Getting ready', preflightCopy: 'Checking that your audio can be read and saved.',
     download: 'Downloading the music removal model', downloadCopy: 'This is usually only needed the first time. Your audio isn’t uploaded.',
@@ -29,7 +29,7 @@ export const audioCopy = {
     faqs: [
       ['Which files can I use?', 'MP3 and M4A files, up to 10 minutes and 100 MB. Apple Lossless, protected files, and video files aren’t supported. Your download keeps the input format.'],
       ['Does my audio leave this device?', 'No. Your file is processed in your browser and is never uploaded. After you select a file and choose Remove music, the page downloads the tools it needs. It reuses the saved model when your browser allows it.'],
-      ['Will all the music disappear?', 'Some music can remain, and voices may sound a little different. Speech and singing are kept. Listen to the result and compare it with the original before downloading.'],
+      ['Will all the music disappear?', 'Some music can remain, and voices may sound a little different. Speech and singing are kept. Where loud music plays under a voice, as in most songs, a second model keeps the voice and may leave more music, such as a solo instrument. Listen to the result and compare it with the original before downloading.'],
       ['Why isn’t it available in my browser?', 'The tool checks your browser’s audio and WebAssembly capabilities and the selected file’s codec. If a required feature is unavailable, try an updated browser. Processing speed depends on your device.'],
     ],
     errors: {
@@ -57,7 +57,7 @@ export const audioCopy = {
     limits: 'حتى 10 دقائق · 100 ميغابايت', choose: 'اختر ملفًا صوتيًا',
     local: 'تبقى الملفات على جهازك.',
     change: 'تغيير', ready: 'جاهز للمعالجة', output: 'سيكون الملف الذي تنزّله بصيغة {format} أيضًا.',
-    remove: 'أزل الموسيقى', first: 'تُنزّل أدوات بحجم نحو 16 ميغابايت في المرة الأولى، ونحو 47 ميغابايت أخرى عند أول ملف فيه موسيقى، ويُعاد استخدامها عند توفرها.',
+    remove: 'أزل الموسيقى', first: 'تُنزّل أدوات بحجم نحو 16 ميغابايت في المرة الأولى، ونحو 47 ميغابايت أخرى عند أول ملف فيه موسيقى (ونحو 38 ميغابايت أخرى لصوت فوق موسيقى عالية، كما في أغلب الأغاني)، ويُعاد استخدامها عند توفرها.',
     checking: 'جارٍ فحص ملفك', checkingCopy: 'نتحقق من صيغة الصوت وإمكانات هذا المتصفح.',
     preflight: 'جارٍ التجهيز', preflightCopy: 'نتحقق من إمكانية قراءة الصوت وحفظه.',
     download: 'جارٍ تنزيل نموذج إزالة الموسيقى', downloadCopy: 'لا يلزم ذلك عادةً إلا في المرة الأولى. لا يُرفع ملفك الصوتي.',
@@ -83,7 +83,7 @@ export const audioCopy = {
     faqs: [
       ['ما الملفات التي يمكنني استخدامها؟', 'ملفات MP3 وM4A، حتى 10 دقائق و100 ميغابايت. لا ندعم Apple Lossless أو الملفات المحمية أو ملفات الفيديو. يُنزّل الملف بالصيغة الأصلية نفسها.'],
       ['هل يغادر الصوت جهازي؟', 'لا. يُعالج الملف في متصفحك ولا يُرفع إلى أي جهة. بعد اختيار الملف والضغط على «أزل الموسيقى»، تُنزّل الصفحة الأدوات اللازمة وتُعيد استخدام النموذج المحفوظ عندما يسمح متصفحك بذلك.'],
-      ['هل تختفي الموسيقى تمامًا؟', 'قد تبقى بعض الموسيقى، وقد تتغير الأصوات قليلًا. ويبقى الكلام والغناء. استمع إلى النتيجة وقارنها بالأصل قبل التنزيل.'],
+      ['هل تختفي الموسيقى تمامًا؟', 'قد تبقى بعض الموسيقى، وقد تتغير الأصوات قليلًا. ويبقى الكلام والغناء. وحيث تعلو الموسيقى تحت الصوت، كما في أغلب الأغاني، يُبقي نموذج ثانٍ الصوت وقد يترك موسيقى أكثر، كآلة منفردة. استمع إلى النتيجة وقارنها بالأصل قبل التنزيل.'],
       ['لماذا لا تتوفر الأداة في متصفحي؟', 'نتحقق من إمكانات الصوت وWebAssembly في المتصفح، ومن ترميز الملف المختار. إذا لم تتوفر إحدى الإمكانات المطلوبة، فجرّب متصفحًا محدّثًا. تعتمد سرعة المعالجة على جهازك.'],
     ],
     errors: {

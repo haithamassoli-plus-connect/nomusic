@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { analyze, BANDS, changed, musicFeatures, synthesize } from "../../landing/audio/dsp.js";
+import { analyze, BANDS, changed, kept, musicFeatures, synthesize, VOICE_DB, WIPED_DB } from "../../landing/audio/dsp.js";
+import * as spleeterGrid from "../../extension/grid.js";
 import { applyFades, BINS, FRAMES, HOP, N_FFT, OVERLAP_SAMPLES, RATE, STRIDE_SAMPLES, WINDOW_SAMPLES } from "../../landing/audio/grid.js";
 
 const PLANE = FRAMES * BINS;
@@ -99,4 +100,21 @@ test("a window counts as changed when the model removed more than -40 dB, or -35
   assert.equal(changed(input, click), true);
   const silent = [new Float32Array(WINDOW_SAMPLES)];
   assert.equal(changed(silent, silent), false, "silence is unchanged");
+});
+
+test("the fallback to Spleeter: kept energy in dB, and both models read the same window", () => {
+  // worker.js hands the same 524288 samples to Spleeter's analyze() (extension/dsp.js).
+  assert.equal(spleeterGrid.WINDOW_SAMPLES, WINDOW_SAMPLES);
+  assert.equal(spleeterGrid.RATE, RATE);
+  const left = noise(WINDOW_SAMPLES, 3);
+  const right = noise(WINDOW_SAMPLES, 4);
+  const scaled = (channels, gain) => channels.map(c => c.map(x => x * gain));
+  assert.ok(Math.abs(kept([left, right], [left, right])) < 1e-9);
+  assert.ok(Math.abs(kept([left, right], scaled([left, right], 10 ** (-20 / 20))) + 20) < 1e-6);
+  assert.ok(Math.abs(kept([left], scaled([left], 0.5)) + 6.0206) < 1e-3, "a mono file measures its one channel");
+  // A wiped window falls below WIPED_DB; digital silence in and out counts as kept.
+  assert.ok(kept([left, right], scaled([left, right], 1e-3)) < WIPED_DB);
+  const silence = new Float32Array(WINDOW_SAMPLES);
+  assert.equal(kept([silence], [silence]), 0);
+  assert.ok(VOICE_DB < WIPED_DB);
 });

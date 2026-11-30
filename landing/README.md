@@ -43,8 +43,9 @@ in YouTube's privacy-enhanced player. The link below opens the video on YouTube.
 
 - MP3 → MP3; M4A containing AAC → M4A containing AAC-LC. Mono/stereo only,
   up to 10 minutes and 100 MiB, input sample rates 8–96 kHz. Output is 44.1 kHz,
-  96 kbps mono or 192 kbps stereo. The model preserves speech and singing;
-  separation may leave music or affect voice quality. Metadata/artwork are not copied.
+  96 kbps mono or 192 kbps stereo. Speech and singing are kept (with Spleeter
+  where the website model would wipe them, see below); separation may leave
+  music or affect voice quality. Metadata/artwork are not copied.
 - Capability detection runs in the worker: secure context, WebAssembly SIMD,
   WebCodecs audio decoding, and the actual file's decoder configuration. There
   is no browser-name allowlist. M4A with Apple Lossless, video, multitrack,
@@ -114,6 +115,27 @@ in YouTube's privacy-enhanced player. The link below opens the video on YouTube.
   64 finite scores, every window is separated, as before. Only when the
   detector flagged no window, so the model never ran, does the result say it
   found no music.
+- The website model keeps a voice on its own, but wipes the whole window
+  (to -40 to -61 dB) when a full arrangement plays under the voice: in 65% of
+  the 144 MUSDB18 sample clips with a voice, in most windows of three Arabic
+  songs, and for speech 10 dB under a music bed. So when it keeps less than
+  -12 dB of a window ([audio/dsp.js](audio/dsp.js) `kept()`), the worker also
+  runs the extension's Spleeter on that window (its own STFT, bins below
+  11 kHz, input at -24 dBFS) and uses Spleeter's output if that keeps more than
+  -18 dB; pure music stays below that in Spleeter too. On the MUSDB18 clips the
+  voice is then wiped in 5% (median vocal SDR 0.0 → 5.4 dB), and accompaniment
+  alone stays removed as before (median -58.8 dB; audible, above -20 dB, in
+  1%). Clean speech, two podcasts and a sermon never use it, so they are
+  unchanged and never download it. A lead instrument can pass for a voice:
+  in an oud solo, 2 of 15 windows kept the oud. Spleeter's weights are the
+  extension's file (`tools/dependencies.json` `model_sha256`, checked by
+  `build.mjs`), already in R2 as `spleeter-2stems-<sha256>.onnx` (37.5 MiB),
+  fetched and verified like the model, only on the first window that needs it,
+  and outside the time estimate. It costs about 0.5 s of CPU per window it
+  runs on, against 1.9 s for the model (one thread, Apple M3). If it can't be
+  downloaded, verified or started, the rest of the run keeps the website
+  model's output, as before; a window where it fails to run twice keeps it
+  too. tests/website_reference.py mirrors the rule.
 - Submit loads the runtime and the detector (16 MB on a first visit). The
   model is fetched (or read from the cache), verified as above and started
   only on the first window the detector flags, once per run; the time left

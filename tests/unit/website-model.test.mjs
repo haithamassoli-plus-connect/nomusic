@@ -8,7 +8,7 @@ import { test } from 'node:test';
 
 const ort = 'export const env = { wasm: {} };' +
   'export class Tensor { constructor(type, data) { this.data = data; } }' +
-  'export const InferenceSession = { create: async () => globalThis.sessions.shift()() };';
+  'export const InferenceSession = { create: async (...args) => globalThis.sessions.shift()(...args) };';
 registerHooks({
   resolve: (specifier, context, next) => specifier.endsWith('/vendor/ort.wasm.min.mjs')
     ? { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(ort) }
@@ -127,4 +127,48 @@ test('errors of loading or running the separation model are not caught', async (
   const model = await createModel(file);
   assert.equal(await model.score(), 1);
   await assert.rejects(model.run(new Float32Array()), /separator failed/);
+});
+
+test('Spleeter is loaded only when a window needs it, once, and a failed load stays failed for the run', async () => {
+  let loads = 0, created;
+  const voiceFile = async () => { loads++; return new Uint8Array(); };
+  const spleeter = (file, options) => { created = options; return { run: async ({ x }) => ({ mask: { data: x.data } }) }; };
+  globalThis.sessions = [detector(scores(1)), separator, spleeter];
+  const model = await createModel(file, voiceFile);
+  assert.equal(await model.run(new Float32Array()), 'separated');
+  assert.equal(loads, 0, 'the website model alone does not fetch Spleeter');
+  const magnitude = new Float32Array([1, 2, 3]);
+  const [first, second] = await Promise.all([model.voice(magnitude), model.voice(magnitude)]);
+  assert.equal(first, magnitude, 'the mask comes back');
+  assert.equal(second, magnitude);
+  assert.equal(loads, 1, 'downloaded once');
+  assert.deepEqual([created.freeDimensionOverrides, created.executionMode], [{ num_splits: 1 }, 'parallel'], 'created as the extension does');
+  const failing = Object.assign(new Error('model-download'), { code: 'model-download' });
+  let attempts = 0;
+  globalThis.sessions = [detector(scores(1))];
+  const broken = await createModel(file, async () => { attempts++; throw failing; });
+  await assert.rejects(broken.loadVoice(), failing);
+  await assert.rejects(broken.voice(magnitude), failing);
+  assert.equal(attempts, 1, 'not downloaded again in the same run');
+});
+
+test('caching one model keeps the other pinned model and deletes older ones', async t => {
+  const { existsSync } = await import('node:fs');
+  const { readFile } = await import('node:fs/promises');
+  const path = new URL('../../extension/model/spleeter-2stems.onnx', import.meta.url);
+  if (!existsSync(path)) return t.skip('the extension model is not built');
+  const { MODEL_URL, SPLEETER_BYTES, SPLEETER_SHA256, SPLEETER_URL } = await import('../../landing/audio/config.js');
+  const bytes = await readFile(path);
+  const stored = new Map([[MODEL_URL, 1], ['https://files.ieasybooks.com/musicless/models/musicless-old.onnx', 1]]);
+  t.after(() => { delete globalThis.caches; });
+  globalThis.caches = { open: async () => ({
+    match: async url => stored.has(url) ? null : undefined,
+    put: async url => { stored.set(url, 1); },
+    keys: async () => [...stored.keys()].map(url => ({ url })),
+    delete: async request => stored.delete(request.url ?? request),
+  }) };
+  t.mock.method(globalThis, 'fetch', async () => new Response(bytes));
+  const got = await getModel(() => {}, 1000, { url: SPLEETER_URL, sha256: SPLEETER_SHA256, size: SPLEETER_BYTES });
+  assert.equal(got.length, SPLEETER_BYTES);
+  assert.deepEqual([...stored.keys()].sort(), [MODEL_URL, SPLEETER_URL].sort());
 });

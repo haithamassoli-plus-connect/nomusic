@@ -8,6 +8,8 @@ import { pages, slugs, dated, pageBody, plain } from './pages.mjs';
 import { audioCopy } from './audio/copy.js';
 import { build } from 'esbuild';
 import { copyOrt } from '../tools/fetch-ort.mjs';
+import { SPLEETER_SHA256 } from './audio/config.js';
+import pins from '../tools/dependencies.json' with { type: 'json' };
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const repo = resolve(here, '..');
@@ -42,6 +44,8 @@ await cp(join(repo, 'extension/licenses/alexandria-OFL.txt'), join(out, 'assets/
 await cp(join(repo, 'extension/icons/player-on.svg'), join(out, 'assets/player-on.svg'));
 await cp(join(repo, 'docs/store/github-social-1280x640.png'), join(out, 'assets/social.png'));
 await cp(join(here, 'assets'), join(out, 'assets'), { recursive: true });
+// The worker runs the extension's Spleeter (extension/dsp.js) on the R2 copy of its weights.
+if (SPLEETER_SHA256 !== pins.model_sha256) throw new Error('Update SPLEETER_SHA256 in audio/config.js to the extension weights');
 await build({
   entryPoints: [join(here, 'audio/app.js'), join(here, 'audio/worker.js')],
   outdir: join(out, 'assets/audio'), bundle: true, splitting: true, format: 'esm',

@@ -38,13 +38,14 @@ async function walk(dir) {
 await walk(out);
 files.sort((a, b) => a.path.localeCompare(b.path));
 // The deployment works before and after the separately reviewed audio tool.
-let model;
+let model, spleeter;
 try {
   await readFile(new URL('./audio/config.js', import.meta.url));
-  const { MODEL_URL, MODEL_SHA256 } = await import('./audio/config.js');
+  const { MODEL_URL, MODEL_SHA256, SPLEETER_URL, SPLEETER_SHA256 } = await import('./audio/config.js');
   model = { url: MODEL_URL, sha256: MODEL_SHA256 };
+  if (SPLEETER_URL) spleeter = { url: SPLEETER_URL, sha256: SPLEETER_SHA256 };
 } catch (error) {
   if (error.code !== 'ENOENT') throw error;
 }
-await writeFile(join(out, 'release.json'), JSON.stringify({ commit, files, ...(model ? { model } : {}) }, null, 2) + '\n');
+await writeFile(join(out, 'release.json'), JSON.stringify({ commit, files, ...(model ? { model } : {}), ...(spleeter ? { spleeter } : {}) }, null, 2) + '\n');
 console.log('Prepared static deployment for ' + commit + ': ' + files.length + ' files.');

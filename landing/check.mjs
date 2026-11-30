@@ -78,7 +78,7 @@ export async function checkSite(site, expected) {
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2);
   const expected = await release();
-  if (args.includes('--model-only')) await checkModel(expected.model);
+  if (args.includes('--model-only')) for (const model of [expected.model, expected.spleeter]) await checkModel(model);
   else {
     const site = (args.find(arg => /^https?:\/\//.test(arg)) || SITE).replace(/\/$/, '');
     const attempts = args.includes('--retry') ? 12 : 1;

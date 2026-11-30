@@ -1,6 +1,10 @@
-import { analyze, changed, musicFeatures, synthesize } from './dsp.js';
+import { analyze, changed, kept, musicFeatures, synthesize, VOICE_DB, WIPED_DB } from './dsp.js';
+// Spleeter's own signal processing (periodic Hann, bins below 11 kHz, input at -24 dBFS),
+// for the windows the website model wipes. Its window is the same 524288 samples.
+import { analyze as analyzeVoice, synthesize as synthesizeVoice } from '../../extension/dsp.js';
 import { applyFades, RATE, STRIDE_SAMPLES } from './grid.js';
 import { inspect, prepareEncoder, preflight, makeOutput, encode, readWindow, joinWindow } from './media.js';
+import { SPLEETER_BYTES, SPLEETER_SHA256, SPLEETER_URL } from './config.js';
 import { getModel } from './model-cache.js';
 
 let media;
@@ -45,7 +49,7 @@ self.onmessage = async ({ data }) => {
         report('initialize');
         stage = 'runtime';
         return bytes;
-      });
+      }, () => getModel(report, undefined, { url: SPLEETER_URL, sha256: SPLEETER_SHA256, size: SPLEETER_BYTES }));
       stage = 'processing';
       const { output, source, target } = makeOutput(info);
       try {
@@ -60,6 +64,34 @@ self.onmessage = async ({ data }) => {
         // since music often fades out across windows (tests/website_reference.py
         // mirrors both rules).
         let tail, carry = false, separated = 0, changedWindows = 0, percent = 0, remaining = null;
+        // Spleeter for a window the model wiped: its channels, or null when it can't
+        // run. If its file can't be fetched, verified or loaded, the rest of the run
+        // keeps the model's output, as the tool did before; a failed run is retried
+        // once, then only that window keeps the model's output.
+        let voiceFailed = false, voiceLoaded = false, voiceWindows = 0;
+        const voiceOf = async channels => {
+          if (voiceFailed) return null;
+          if (!voiceLoaded) {
+            // Its download and start, like the model's, are left out of the estimate.
+            const loading = performance.now();
+            try { await model.loadVoice(); } catch (error) {
+              console.error('Musicless audio: Spleeter unavailable', error);
+              voiceFailed = true;
+            }
+            started += performance.now() - loading;
+            report('processing', percent, remaining);
+            if (voiceFailed) return null;
+            voiceLoaded = true;
+          }
+          const { spec, magnitude } = analyzeVoice(channels[0], channels[1] || channels[0]);
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              const { left, right } = synthesizeVoice(spec, await model.voice(magnitude));
+              return channels.length === 1 ? [left] : [left, right];
+            } catch (error) { console.error('Musicless audio: Spleeter failed', error); }
+          }
+          return null;
+        };
         report('processing', 0);
         for (let k = 0, start = 0; start < total; k++, start += STRIDE_SAMPLES) {
           let voices = await readWindow(track, info, start);
@@ -78,7 +110,11 @@ self.onmessage = async ({ data }) => {
               report('processing', percent, remaining);
             }
             const { left, right } = synthesize(await model.run(spectrum));
-            const output = info.channels === 1 ? [left] : [left, right];
+            let output = info.channels === 1 ? [left] : [left, right];
+            if (kept(voices, output) < WIPED_DB) {
+              const voice = await voiceOf(voices);
+              if (voice && kept(voices, voice) > VOICE_DB) { output = voice; voiceWindows++; }
+            }
             if (changed(voices, output)) { changedWindows++; carry = true; }
             voices = output;
           }
@@ -96,9 +132,10 @@ self.onmessage = async ({ data }) => {
         source.close();
         await output.finalize();
         const buffer = target.buffer;
-        // Of the windows, how many the model separated, and how many of those it
-        // changed (dsp.js changed(): a threshold, not proof that nothing was removed).
-        postMessage({ type: 'done', buffer, mime: info.format === 'mp3' ? 'audio/mpeg' : 'audio/mp4', windows, separated, changedWindows }, [buffer]);
+        // Of the windows, how many the model separated, how many of those it
+        // changed (dsp.js changed(): a threshold, not proof that nothing was removed),
+        // and how many took Spleeter's output instead.
+        postMessage({ type: 'done', buffer, mime: info.format === 'mp3' ? 'audio/mpeg' : 'audio/mp4', windows, separated, changedWindows, voiceWindows }, [buffer]);
       } finally {
         if (output.state !== 'finalized') await output.cancel();
         input.dispose();

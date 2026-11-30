@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import puppeteer from 'puppeteer-core';
 import { chromePath } from '../tools/chrome.mjs';
-import { MODEL_URL, MODEL_SHA256, CACHE_NAME } from '../landing/audio/config.js';
+import { MODEL_URL, MODEL_SHA256, CACHE_NAME, SPLEETER_URL, SPLEETER_SHA256 } from '../landing/audio/config.js';
 import { analyze, musicFeatures } from '../landing/audio/dsp.js';
 import { STRIDE_SAMPLES, WINDOW_SAMPLES } from '../landing/audio/grid.js';
 
@@ -25,6 +25,9 @@ execFileSync(python, [join(root, 'tests/synth.py'), join(work, 'music-tail.wav')
 ffmpeg(['-i', join(work, 'voice.wav'), '-i', join(work, 'music-tail.wav'), '-filter_complex',
   '[0]atrim=0:24[a];[1]atrim=24:36,asetpts=PTS-STARTPTS[b];[a][b]concat=n=2:v=0:a=1', '-c:a', 'libmp3lame', '-b:a', '192k', join(work, 'voice-then-music.mp3')]);
 ffmpeg(['-i', join(work, 'voice.wav'), '-t', '24', '-c:a', 'aac', '-b:a', '128k', join(work, 'voice.m4a')]);
+// A voice under music 14 dB louder: the website model wipes these windows, and Spleeter keeps the voice.
+execFileSync(python, [join(root, 'tests/synth.py'), join(work, 'loud-music.wav'), '24', '--music-db', '14', '--voice-only', join(work, 'loud-music.voice.wav')]);
+ffmpeg(['-i', join(work, 'loud-music.wav'), '-c:a', 'libmp3lame', '-b:a', '192k', join(work, 'loud-music.mp3')]);
 ffmpeg(['-i', join(work, 'voice-and-music.wav'), '-c:a', 'libmp3lame', '-b:a', '192k', join(work, 'voice-and-music.mp3')]);
 ffmpeg(['-i', join(work, 'voice-and-music.wav'), '-ar', '48000', '-c:a', 'aac', '-b:a', '192k', join(work, 'voice-and-music.m4a')]);
 ffmpeg(['-i', join(work, 'voice-and-music.wav'), '-t', '3', '-ar', '22050', '-ac', '1', '-c:a', 'libmp3lame', join(work, 'mono.mp3')]);
@@ -50,16 +53,21 @@ for name, added in [('bed', music(13 * R, 22 * R, -30)), ('cue', music(17 * R, i
     added.astype('<f4').tofile(f'${work}/retain-{name}.music.f32')
 `]);
 for (const name of retained) ffmpeg(['-i', join(work, `retain-${name}.wav`), '-c:a', 'aac', '-b:a', '256k', join(work, `retain-${name}.m4a`)]);
-// The offline reference runs the exact model file the browser downloads from R2.
-const modelPath = join(work, 'model.onnx');
+// The offline reference runs the exact model files the browser downloads from R2.
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
-if (!existsSync(modelPath) || sha256(readFileSync(modelPath)) !== MODEL_SHA256) {
-  const response = await fetch(MODEL_URL);
-  assert.equal(response.status, 200, 'The website model is published in R2');
-  const bytes = Buffer.from(await response.arrayBuffer());
-  assert.equal(sha256(bytes), MODEL_SHA256, 'R2 model integrity');
-  writeFileSync(modelPath, bytes);
+async function published(name, url, hash) {
+  const path = join(work, name);
+  if (!existsSync(path) || sha256(readFileSync(path)) !== hash) {
+    const response = await fetch(url);
+    assert.equal(response.status, 200, `${name} is published in R2`);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    assert.equal(sha256(bytes), hash, `R2 ${name} integrity`);
+    writeFileSync(path, bytes);
+  }
+  return path;
 }
+const modelPath = await published('model.onnx', MODEL_URL, MODEL_SHA256);
+const spleeterPath = await published('spleeter.onnx', SPLEETER_URL, SPLEETER_SHA256);
 
 const port = Number(process.env.LANDING_TEST_PORT || 8841);
 const server = spawn(process.execPath, ['landing/serve.mjs'], { cwd: root, env: { ...process.env, PORT: String(port) }, stdio: ['ignore', 'pipe', 'inherit'] });
@@ -136,6 +144,7 @@ await page.evaluateOnNewDocument(() => {
           const url = String(args[0]);
           self.postMessage({type: 'test-fetch', url});
           const model = url.includes('/models/musicless-');
+          if (url.includes('/models/spleeter-2stems-') && mode.failVoice) return new Response('Network failure', {status: 503});
           if (model && mode.holdModel) return new Promise(() => {});
           if (model && mode.failModel) return new Response('Network failure', {status: 503});
           if (model && mode.badModel) return new Response('Damaged bytes');
@@ -153,7 +162,7 @@ await page.evaluateOnNewDocument(() => {
       super(blob, options);
       this.addEventListener('message', event => {
         if (event.data.type === 'test-pcm') { window.testPcm = event.data.pcm; return; }
-        window.testEvents.push(event.data.type === 'done' ? { type: 'done', windows: event.data.windows, separated: event.data.separated, changedWindows: event.data.changedWindows } : event.data);
+        window.testEvents.push(event.data.type === 'done' ? { type: 'done', windows: event.data.windows, separated: event.data.separated, changedWindows: event.data.changedWindows, voiceWindows: event.data.voiceWindows } : event.data);
         if (event.data.type === 'capability') URL.revokeObjectURL(blob);
       });
     }
@@ -351,6 +360,55 @@ try {
   await page.click('[data-action=reset]');
   console.log('PASS only the windows with music use the model; a file without music says so');
 
+  // A voice under music 14 dB louder: the website model wipes those windows,
+  // so Spleeter (the extension's model) is downloaded, once, and its output
+  // kept. None of the files above needed it, so none downloaded it.
+  assert.equal(await page.evaluate(([name, url]) => caches.open(name).then(cache => cache.match(url)).then(Boolean), [CACHE_NAME, SPLEETER_URL]), false,
+    'Files the website model handles never download Spleeter');
+  await clearCache();
+  await clearEvents();
+  assert.equal((await choose('loud-music.mp3')).state, 'ready');
+  await submit();
+  const loud = await events();
+  assert.equal(loud.filter(event => event.type === 'test-fetch' && event.url === SPLEETER_URL).length, 1, 'Spleeter is downloaded once');
+  const loudDone = loud.find(event => event.type === 'done');
+  assert.ok(loudDone.voiceWindows >= 2, `Spleeter keeps the voice (${loudDone.voiceWindows} of ${loudDone.windows} windows)`);
+  const loudPath = await download('loud-music-musicless.mp3', 'mp3', 2, 24);
+  await page.click('[data-action=reset]');
+  const pcmLoud = join(work, 'loud-music.mp3.f32');
+  ffmpeg(['-i', join(work, 'loud-music.mp3'), '-ar', '44100', '-ac', '2', '-f', 'f32le', pcmLoud]);
+  ffmpeg(['-y', '-i', loudPath, '-ar', '44100', '-ac', '2', '-f', 'f32le', loudPath + '.f32']);
+  const kept = execFileSync(python, ['-c', `
+import sys, numpy as np
+sys.path.insert(0, ${JSON.stringify(join(root, 'tests'))})
+import synth, website_reference as reference
+x = np.fromfile(${JSON.stringify(pcmLoud)}, '<f4').reshape(-1, 2).astype(np.float64)
+y = np.fromfile(${JSON.stringify(loudPath + '.f32')}, '<f4').reshape(-1, 2).astype(np.float64)
+import wave
+with wave.open(${JSON.stringify(join(work, 'loud-music.voice.wav'))}) as f:
+    v = np.frombuffer(f.readframes(f.getnframes()), '<i2').reshape(-1, 2) / 32768
+n = min(len(x), len(y), len(v))
+sdr = lambda ref, est: 10 * np.log10(np.sum(ref[:n]**2) / (np.sum((ref[:n] - est[:n])**2) + 1e-20))
+ref = reference.voices(x, ${JSON.stringify(modelPath)}, voice=${JSON.stringify(spleeterPath)})
+wiped = reference.voices(x, ${JSON.stringify(modelPath)}, voice=None)
+agree, browser, before = sdr(ref, y), sdr(v, y), sdr(v, wiped)
+print(f'agreement {agree:.1f} dB; voice SDR {browser:.1f} dB, {before:.1f} dB without Spleeter')
+assert agree > 20 and browser > before + 1.5, (agree, browser, before)
+`], { encoding: 'utf8' });
+  console.log('PASS a voice the website model wipes is kept by Spleeter:', kept.trim());
+  // If Spleeter can't be downloaded, the run still finishes with the website model's output.
+  await clearCache();
+  await clearEvents();
+  await mode({ failVoice: true });
+  assert.equal((await choose('loud-music.mp3')).state, 'ready');
+  await submit();
+  const failed = await events();
+  assert.ok(failed.some(event => event.type === 'test-fetch' && event.url === SPLEETER_URL), 'Spleeter was requested');
+  assert.equal(failed.find(event => event.type === 'done').voiceWindows, 0);
+  await page.click('[data-action=reset]');
+  await mode({});
+  console.log('PASS without Spleeter the run finishes with the website model\'s output');
+
   // The retention fixtures through the browser, keeping the audio it encodes.
   // Firefox has no native AAC encoder to observe, so only the reference runs there
   // (and an earlier Chrome run's capture must not stand in for it).
@@ -389,7 +447,7 @@ x=np.fromfile(${JSON.stringify(pcmIn)}, '<f4').reshape(-1,2)
 y=np.fromfile(${JSON.stringify(pcmOut)}, '<f4').reshape(-1,2)
 assert np.isfinite(y).all()
 for gate in (True, False):
-    ref=reference.voices(x, ${JSON.stringify(modelPath)}, gate)
+    ref=reference.voices(x, ${JSON.stringify(modelPath)}, gate, ${JSON.stringify(spleeterPath)})
     n=min(len(ref),len(y))
     score=10*np.log10(np.sum(ref[:n]**2)/(np.sum((ref[:n]-y[:n])**2)+1e-20))
     print(f'Browser export/reference agreement{"" if gate else ", every window separated"}: {score:.1f} dB')
@@ -419,9 +477,9 @@ def left_in(y, base):  # the worst second: music left in, dB re the added music
     y = y[:len(base)]
     return max(db((y - base)[i:i + R]) - db(added[i:i + R]) for i in range(0, len(base), R // 2) if added[i:i + R].any())
 detector, reference.score = reference.score, None
-base = reference.voices(x, ${JSON.stringify(modelPath)}, gate=False)
+base = reference.voices(x, ${JSON.stringify(modelPath)}, gate=False, voice=${JSON.stringify(spleeterPath)})
 reference.score = detector
-outputs = {'reference': reference.voices(x, ${JSON.stringify(modelPath)})}
+outputs = {'reference': reference.voices(x, ${JSON.stringify(modelPath)}, voice=${JSON.stringify(spleeterPath)})}
 browser = ${JSON.stringify(join(work, `retain-${name}.browser.f32`))}
 if os.path.exists(browser):
     outputs['browser'] = np.fromfile(browser, '<f4').reshape(-1, 2).astype(np.float64)
