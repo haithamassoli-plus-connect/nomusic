@@ -34,6 +34,7 @@ export async function getModel(report, idleMs = 60_000) {
     wait();
     const response = await fetch(MODEL_URL, { credentials: 'omit', signal: controller.signal });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    wait(); // the body gets its own idle allowance once the headers are in
     // Bound the download even if the CDN sends a bad response. Content-Length
     // may be a compressed size, so progress counts against the known size.
     if (Number(response.headers.get('content-length')) > MODEL_BYTES) throw new Error('Unexpected model size');

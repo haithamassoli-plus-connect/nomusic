@@ -75,6 +75,25 @@ test('a model download that stops sending is aborted with model-download', async
   }
 });
 
+test('slow headers do not use up the body\'s idle allowance', async t => {
+  // Headers at 30 ms and the body 30 ms later, against a 40 ms allowance: the
+  // download finishes, and fails only the integrity check of these stand-in bytes.
+  const later = ms => new Promise(resolve => setTimeout(resolve, ms));
+  // Like a browser's fetch, the stand-in fails when its signal aborts.
+  t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
+    await later(30);
+    signal.throwIfAborted();
+    return new Response(new ReadableStream({
+      async start(controller) {
+        signal.addEventListener('abort', () => controller.error(signal.reason));
+        await later(30);
+        if (!signal.aborted) { controller.enqueue(new Uint8Array(1024)); controller.close(); }
+      },
+    }));
+  });
+  await assert.rejects(getModel(() => {}, 40), error => error.code === 'model-integrity');
+});
+
 test('the separation model is loaded only when a window needs it, and only once', async () => {
   let loads = 0;
   const counted = async () => { loads++; return new Uint8Array(); };
