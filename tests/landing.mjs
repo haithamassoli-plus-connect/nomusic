@@ -331,8 +331,10 @@ try {
   await submit();
   const late = await events();
   assert.equal(late.filter(event => event.type === 'test-fetch' && event.url === MODEL_URL).length, 1, 'The model is downloaded once');
-  assert.ok(late.findIndex(event => event.phase === 'processing' && event.percent > 0) < late.findIndex(event => event.phase === 'download'),
-    'The model is downloaded only when a window needs it');
+  const firstWindow = late.findIndex(event => event.phase === 'processing' && event.percent > 0);
+  const modelDownload = late.findIndex(event => event.phase === 'download');
+  assert.ok(firstWindow >= 0 && modelDownload >= 0, 'A window finished and the model was downloaded');
+  assert.ok(firstWindow < modelDownload, 'The model is downloaded only when a window needs it');
   const done = late.find(event => event.type === 'done');
   assert.deepEqual([done.windows, done.separated], [4, 2], 'Only the windows with music use the model');
   assert.ok(done.changedWindows > 0, 'The model removed the music');

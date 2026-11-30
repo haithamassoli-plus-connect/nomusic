@@ -33,13 +33,20 @@ const options = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
 export async function createModel(bytes) {
   // A detector download that stalls must not hold up the run either. Only the
   // file is timed: the runtime's WebAssembly (14 MB) loads with the first session.
+  // Aborting also closes its connection, which would compete with the model download.
+  const controller = new AbortController();
   let timer;
   let detector = await Promise.race([
-    fetch(new URL('./detector.onnx', import.meta.url).href).then(response => {
+    fetch(new URL('./detector.onnx', import.meta.url).href, { signal: controller.signal }).then(response => {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return response.arrayBuffer();
     }),
-    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('detector load timed out')), DETECTOR_TIMEOUT_MS); }),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error('detector load timed out'));
+      }, DETECTOR_TIMEOUT_MS);
+    }),
   ]).finally(() => clearTimeout(timer))
     .then(file => ort.InferenceSession.create(new Uint8Array(file), options))
     .catch(error => { console.error('Musicless audio: music detector unavailable', error); return null; });

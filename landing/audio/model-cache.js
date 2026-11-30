@@ -6,8 +6,10 @@ export async function verifyModel(bytes) {
 }
 
 // Only called when the first window of a run needs the model. Cache eviction and private
-// browsing are normal: storage failures must never prevent a run.
-export async function getModel(report) {
+// browsing are normal: storage failures must never prevent a run. A download
+// that sends nothing for idleMs (like the detector's timeout in engine/model.js)
+// is aborted, so the run fails with Retry instead of waiting forever.
+export async function getModel(report, idleMs = 60_000) {
   let cache;
   try {
     cache = await caches.open(CACHE_NAME);
@@ -22,8 +24,15 @@ export async function getModel(report) {
 
   report('download', 0);
   let bytes;
+  const controller = new AbortController();
+  let timer;
+  const wait = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(new Error('Model download stalled')), idleMs);
+  };
   try {
-    const response = await fetch(MODEL_URL, { credentials: 'omit' });
+    wait();
+    const response = await fetch(MODEL_URL, { credentials: 'omit', signal: controller.signal });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     // Bound the download even if the CDN sends a bad response. Content-Length
     // may be a compressed size, so progress counts against the known size.
@@ -34,6 +43,7 @@ export async function getModel(report) {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
+      wait();
       received += value.byteLength;
       if (received > MODEL_BYTES) {
         await reader.cancel();
@@ -47,6 +57,8 @@ export async function getModel(report) {
     for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
   } catch (cause) {
     throw Object.assign(new Error('model-download', { cause }), { code: 'model-download' });
+  } finally {
+    clearTimeout(timer);
   }
   report('verify');
   if (!await verifyModel(bytes)) throw Object.assign(new Error('model-integrity'), { code: 'model-integrity' });

@@ -1,6 +1,7 @@
 // landing/audio/engine/model.js on a stand-in for ONNX Runtime Web: each
 // InferenceSession.create() takes the next factory from globalThis.sessions
-// (the detector first, then the separator), and fetch() returns the detector file.
+// (the detector first, then the separator), and fetch() returns the detector
+// file. Also the model download of landing/audio/model-cache.js.
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
@@ -14,6 +15,7 @@ registerHooks({
     : next(specifier, context),
 });
 const { createModel } = await import('../../landing/audio/engine/model.js');
+const { getModel } = await import('../../landing/audio/model-cache.js');
 
 const file = async () => new Uint8Array();
 const scores = value => ({ data: new Float32Array(64).fill(value), dims: [1, 64] });
@@ -44,12 +46,33 @@ test('the detector is dropped for the run once it fails or returns anything but 
 test('a detector that never finishes loading is dropped after a minute', async t => {
   t.mock.method(console, 'error', () => {});
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  t.mock.method(globalThis, 'fetch', () => new Promise(() => {}));
+  let signal;
+  t.mock.method(globalThis, 'fetch', (url, init) => { signal = init.signal; return new Promise(() => {}); });
   globalThis.sessions = [separator];
   const pending = createModel(file);
   await new Promise(resolve => setImmediate(resolve));
   t.mock.timers.tick(60_000);
   assert.equal(await (await pending).score(), Infinity);
+  assert.ok(signal.aborted, 'and its fetch is closed');
+});
+
+test('a model download that stops sending is aborted with model-download', async t => {
+  // Like a browser's fetch, the stand-ins fail when their signal aborts.
+  const aborted = (signal, fail) => signal.addEventListener('abort', () => fail(signal.reason));
+  const stalls = [
+    (url, { signal }) => new Promise((_, reject) => aborted(signal, reject)),
+    async (url, { signal }) => new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new Uint8Array(1024)); aborted(signal, error => controller.error(error)); },
+    })),
+  ];
+  const fetch = t.mock.method(globalThis, 'fetch');
+  for (const stall of stalls) {
+    fetch.mock.mockImplementation(stall);
+    const reports = [];
+    await assert.rejects(getModel((...args) => reports.push(args), 20),
+      error => error.code === 'model-download' && /stalled/.test(error.cause.message));
+    assert.deepEqual(reports[0], ['download', 0]);
+  }
 });
 
 test('the separation model is loaded only when a window needs it, and only once', async () => {
