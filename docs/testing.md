@@ -57,8 +57,9 @@ which must agree with `reference.py` (the same separation in Python) to 60 dB,
 and must keep a synthetic voice (SDR of at least 14 dB) while removing music
 heard on its own (to -60 dB or less). The second check catches what parity
 cannot: a setting or a retrained model that moves both sides. A third holds
-the documented weak spot, quiet music under speech: each full window (11.8 s)
-of the same 24 s voice, with the music 20 and 30 dB below it by energy over the
+the documented weak spot, quiet music under speech: each window's own span
+(11.8 s, up to the next window's start, so the model sees silence in its last
+46 ms) of the same 24 s voice, with the music 20 and 30 dB below it by energy over the
 window and both channels (not by peak, as `synth.py --music-db` sets it). The
 music is put through the mix's masks to measure how much of it is kept where
 the voice is speaking (within 20 dB of its loud frames), so pauses give no
@@ -71,7 +72,7 @@ credit. This build:
 | 1      | 20 dB       | 19.98 dB  | 19 dB             | -3.95 dB   | -3.5 dB            |
 | 1      | 30 dB       | 24.28 dB  | 23.5 dB           | -1.30 dB   | -0.8 dB            |
 
-Showing the model its input 6 dB quieter, in `model.js` and `reference.py`
+Showing the model its input 6 dB quieter, in `grid.js` and `reference.py`
 alike, passes the first two checks but keeps more music in every window here.
 The limits are this build's numbers less a margin; a change that misses them
 needs listening before the limits move.
