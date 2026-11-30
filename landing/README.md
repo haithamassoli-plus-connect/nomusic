@@ -126,13 +126,17 @@ in YouTube's privacy-enhanced player. The link below opens the video on YouTube.
   voice is then wiped in 5% (median vocal SDR 0.0 → 5.4 dB), and accompaniment
   alone stays removed as before (median -58.8 dB; audible, above -20 dB, in
   1%). Clean speech, two podcasts and a sermon never use it, so they are
-  unchanged and never download it. A lead instrument can pass for a voice:
-  in an oud solo, 2 of 15 windows kept the oud. Spleeter's weights are the
+  unchanged and never download it. Windows of music alone, which the model
+  empties, also run it and discard its output, so instrumental files and song
+  intros pay for it too. A lead instrument can pass for a voice: in an oud
+  solo, 2 of 15 windows kept the oud. Spleeter's weights are the
   extension's file (`tools/dependencies.json` `model_sha256`, checked by
   `build.mjs`), already in R2 as `spleeter-2stems-<sha256>.onnx` (37.5 MiB),
   fetched and verified like the model, only on the first window that needs it,
   and outside the time estimate. It costs about 0.5 s of CPU per window it
-  runs on, against 1.9 s for the model (one thread, Apple M3). If it can't be
+  runs on, against 1.9 s for the model (one thread, Apple M3, native); in
+  Chrome a 4:20 song where it ran on 19 of 22 windows (14 kept) took 65–70 s
+  instead of 50–53 s. If it can't be
   downloaded, verified or started, the rest of the run keeps the website
   model's output, as before; a window where it fails to run twice keeps it
   too. tests/website_reference.py mirrors the rule.

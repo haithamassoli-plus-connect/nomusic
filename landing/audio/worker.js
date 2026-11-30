@@ -49,7 +49,11 @@ self.onmessage = async ({ data }) => {
         report('initialize');
         stage = 'runtime';
         return bytes;
-      }, () => getModel(report, undefined, { url: SPLEETER_URL, sha256: SPLEETER_SHA256, size: SPLEETER_BYTES }));
+      }, async () => {
+        const bytes = await getModel(report, undefined, { url: SPLEETER_URL, sha256: SPLEETER_SHA256, size: SPLEETER_BYTES });
+        report('initialize');
+        return bytes;
+      });
       stage = 'processing';
       const { output, source, target } = makeOutput(info);
       try {
