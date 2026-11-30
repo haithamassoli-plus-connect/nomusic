@@ -122,8 +122,11 @@ chunk a playing video needs comes before look-ahead work in any tab. After a
 seek, the chunk being made for the old position gives way at once: it stops
 before the network, or leaves the shared model's queue (a network run already
 going cannot be stopped; its result is ignored), and the video's look-ahead
-waits until the audio at the new position has arrived. So the chunk now needed
-is the next to run.
+waits until the audio at the new position has arrived; when it does, a less
+urgent job gives way then. A seek onto the chunk being made moves it up in the
+shared model's queue. So the chunk now needed is the next to run. Each tab
+keeps at most two runs posted to the model (one running, one queued), so quick
+seeks while the model is busy do not pile up 4 MiB inputs on its port.
 
 ## Before Musicless is turned on
 
@@ -249,7 +252,7 @@ audio per video, and the page at most ten separated chunks (40 MiB) per video.
 | Hidden frame → tab worker | `Worker.postMessage` | `port` (the content script's port and one to the model), `shared-model-failed` | — |
 | Tab worker → extension frame | Worker message with a reply port | `decode-audio` (a complete in-memory audio file) when WebCodecs is unavailable in the worker | Only the frame’s own worker supplies the request and receives the decoded PCM |
 | Content script ⇄ tab worker | the handed-over port | to the worker: `stream`, `drop`, `entries`, `replayed`, `want`, `stats`, `ping`; from it: `connected`, `model`, `chunk`, `checked`, `changed`, `unsupported`, `error`, `stats`, `pong` | Nothing more: only the content script holds this port |
-| Tab worker ⇄ model worker | a port the frame hands over (`client`) | to the model: `load`, `run`, `cancel`, `ping`; from it: `ready`, `failed`, `result`, `error`, `pong` | Nothing more: both ends are the extension's |
+| Tab worker ⇄ model worker | a port the frame hands over (`client`) | to the model: `load`, `run`, `cancel`, `priority`, `ping`; from it: `ready`, `failed`, `result`, `error`, `pong` | Nothing more: both ends are the extension's |
 | Test copy only | `window.postMessage`, `musicless: "debug"` | `state`, `sessions`, `dump`, answered with `debug-reply` | Added by `tests/harness.mjs`; not in the release |
 
 ## Security

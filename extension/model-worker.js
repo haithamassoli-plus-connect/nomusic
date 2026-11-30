@@ -19,6 +19,9 @@ function serve(port) {
       port.postMessage({ type: "pong" });
     } else if (data?.type === "cancel") {
       waiting.get(data.id)?.abort();
+    } else if (data?.type === "priority") {
+      const controller = waiting.get(data.id);
+      if (controller) model.prioritize(controller.signal, data.priority);
     } else if (data?.type === "run") {
       const controller = new AbortController();
       waiting.set(data.id, controller);

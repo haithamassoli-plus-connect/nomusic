@@ -6,9 +6,15 @@ const LOAD_TIMEOUT_MS = 60000;
 const RUN_TIMEOUT_MS = 120000;
 const MODEL_PING_MS = 5000;
 const MODEL_SILENT_MS = 30000; // longer than the shared model ever runs one job
+// Runs posted and not answered yet, given up or not: one running and one
+// queued. While a run blocks the shared model, quick seeks would otherwise
+// queue an input (4 MiB) each on its port; the next one waits here instead.
+const MAX_POSTED = 2;
 
 export function connectModel(modelPort, { onReady, onFailure }) {
-  const pending = new Map();
+  const pending = new Map(); // id -> { resolve, reject, timer, signal, priority, magnitude (until posted) }
+  const posted = new Set(); // ids posted and not answered, given up or not
+  const held = []; // ids waiting for fewer posted runs
   let nextId = 1;
   let started = false;
   let failure = null;
@@ -29,6 +35,16 @@ export function connectModel(modelPort, { onReady, onFailure }) {
       job.reject(failure);
     }
     pending.clear();
+    held.length = 0;
+  };
+  const post = () => {
+    while (held.length && posted.size < MAX_POSTED) {
+      const id = held.shift();
+      const job = pending.get(id);
+      posted.add(id);
+      modelPort.postMessage({ type: "run", id, priority: job.priority, magnitude: job.magnitude }, [job.magnitude.buffer]);
+      job.magnitude = null;
+    }
   };
   const loadTimer = setTimeout(() => failed("it took too long"), LOAD_TIMEOUT_MS);
   ready.then((seconds) => {
@@ -56,6 +72,8 @@ export function connectModel(modelPort, { onReady, onFailure }) {
     } else if (data.type === "failed") {
       failed(data.message);
     } else if (data.type === "result" || data.type === "error") {
+      posted.delete(data.id);
+      post();
       const job = pending.get(data.id);
       if (!job) return;
       pending.delete(data.id);
@@ -76,20 +94,27 @@ export function connectModel(modelPort, { onReady, onFailure }) {
       signal?.throwIfAborted();
       return new Promise((resolve, reject) => {
         const id = nextId++;
-        const timer = setTimeout(() => {
-          pending.delete(id);
-          reject(new Error("the shared model stopped answering"));
-        }, RUN_TIMEOUT_MS);
-        pending.set(id, { resolve, reject, timer });
-        modelPort.postMessage({ type: "run", id, priority, magnitude }, [magnitude.buffer]);
-        signal?.addEventListener("abort", () => {
-          if (!pending.has(id)) return;
+        const drop = (error) => {
           pending.delete(id);
           clearTimeout(timer);
-          modelPort.postMessage({ type: "cancel", id });
-          reject(signal.reason);
-        }, { once: true });
+          if (posted.has(id)) modelPort.postMessage({ type: "cancel", id });
+          else held.splice(held.indexOf(id), 1);
+          reject(error);
+        };
+        const timer = setTimeout(() => drop(new Error("the shared model stopped answering")), RUN_TIMEOUT_MS);
+        pending.set(id, { resolve, reject, timer, signal, priority, magnitude });
+        held.push(id);
+        post();
+        signal?.addEventListener("abort", () => pending.has(id) && drop(signal.reason), { once: true });
       });
+    },
+    // The run made with `signal` changes places in the shared model's queue.
+    prioritize(signal, priority) {
+      for (const [id, job] of pending) {
+        if (job.signal !== signal || job.priority === priority) continue;
+        job.priority = priority;
+        if (posted.has(id)) modelPort.postMessage({ type: "priority", id, priority });
+      }
     },
   };
 }

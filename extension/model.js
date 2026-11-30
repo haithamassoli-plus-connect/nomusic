@@ -82,7 +82,7 @@ export function createModel() {
     // Aborting `signal` withdraws a job that is still waiting; a running one finishes.
     run(magnitude, priority, signal) {
       return new Promise((resolve, reject) => {
-        const job = { magnitude, priority, resolve, reject };
+        const job = { magnitude, priority, signal, resolve, reject };
         queue.push(job);
         signal?.addEventListener("abort", () => {
           const at = queue.indexOf(job);
@@ -92,6 +92,11 @@ export function createModel() {
         }, { once: true });
         pump();
       });
+    },
+    // A waiting job changes places: its video seeked onto it, or paused.
+    prioritize(signal, priority) {
+      const job = queue.find((job) => job.signal === signal);
+      if (job) job.priority = priority;
     },
   };
 }

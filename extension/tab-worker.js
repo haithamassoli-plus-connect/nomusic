@@ -460,14 +460,22 @@ function nextJob() {
   return best;
 }
 
-// After a seek (or another video's), the job being made gives way if its video
-// no longer wants it or another chunk is now more urgent: it stops before the
-// model or leaves the model's queue, and the worker goes on at once. A model
-// run already going cannot be stopped; its result is ignored.
+// After a seek (or another video's), or when the audio a more urgent chunk
+// waited for arrives, the job being made gives way if its video no longer
+// wants it or another chunk is now more urgent: it stops before the model or
+// leaves the model's queue, and the worker goes on at once. A model run
+// already going cannot be stopped; its result is ignored. A job kept takes
+// its new priority, in the shared model's queue too.
 function yieldCurrent() {
   if (!current || current.abort.signal.aborted) return;
   const best = wanted(current.stream, current.k) && nextJob();
-  if (best === false || (best && best.priority < priorityOf(current.stream, current.k))) current.abort.abort();
+  const priority = priorityOf(current.stream, current.k);
+  if (best === false || (best && best.priority < priority)) {
+    current.abort.abort();
+  } else if (priority !== current.priority) {
+    current.priority = priority;
+    model.prioritize(current.abort.signal, priority);
+  }
 }
 
 async function pump() {
@@ -487,7 +495,7 @@ async function pump() {
           [vocals.left.buffer, vocals.right.buffer]);
       } catch (error) {
         if (streams.get(stream.id) !== stream || job.stale) continue;
-        if (job.abort.signal.aborted) {
+        if (error === job.abort.signal.reason) { // given up, not failed
           stream.done.delete(job.k); // made later, if it is wanted again
           continue;
         }
@@ -540,11 +548,13 @@ function onMessage({ data }) {
       if (!stream) return;
       for (const entry of data.entries) onEntry(stream, entry);
       evict(stream);
+      yieldCurrent(); // the chunk at a playhead may be ready now
       break;
     case "replayed": // the capture's copy so far has arrived
       if (!stream) return;
       stream.replayed = true;
       check(stream);
+      yieldCurrent();
       break;
     case "want":
       if (!stream) return;
