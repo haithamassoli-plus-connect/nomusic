@@ -402,6 +402,26 @@ test("quick seeks while the model is busy keep at most two inputs posted to it",
   assert.equal(w.errors().length, 0);
 });
 
+test("two given-up runs the shared model never answers do not hold the tab while it answers pings", async () => {
+  const w = workerSandbox();
+  w.start();
+  w.ready();
+  w.stream(1);
+  w.feed(1, 60);
+  for (const k of [2, 4, 6]) {
+    w.want(1, [{ k, from: grid.chunkStart(k) + 1 }], { position: grid.chunkStart(k) + 1 });
+    await w.advance();
+  }
+  assert.equal(w.runs().length, 2, "both slots hold given-up runs");
+  for (let i = 0; i < 9; i++) {
+    await w.advance(5000);
+    if (w.modelPort.sent.at(-1).type === "ping") w.fromModel({ type: "pong" }); // alive, but those two never come back
+  }
+  const fatal = w.errors().find((message) => message.fatal);
+  assert.ok(fatal, "within the silence deadline the connection is given up, so the tab starts a new worker");
+  assert.match(fatal.message, /stopped/);
+});
+
 test("a real error in a job being given up still fails its video", async () => {
   let broken = true;
   const w = workerSandbox({ configure: () => { if (broken) { broken = false; throw new Error("decoder broke"); } } });

@@ -97,8 +97,13 @@ export function connectModel(modelPort, { onReady, onFailure }) {
         const drop = (error) => {
           pending.delete(id);
           clearTimeout(timer);
-          if (posted.has(id)) modelPort.postMessage({ type: "cancel", id });
-          else held.splice(held.indexOf(id), 1);
+          if (posted.has(id)) {
+            modelPort.postMessage({ type: "cancel", id });
+            // Dropped or not, a running job ends and a queued one is withdrawn
+            // with an answer: one that never comes holds a slot, so the
+            // connection has stopped even while pings are answered.
+            setTimeout(() => posted.has(id) && failed("it stopped answering"), MODEL_SILENT_MS);
+          } else held.splice(held.indexOf(id), 1);
           reject(error);
         };
         const timer = setTimeout(() => drop(new Error("the shared model stopped answering")), RUN_TIMEOUT_MS);
