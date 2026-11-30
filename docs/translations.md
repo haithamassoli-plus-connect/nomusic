@@ -48,6 +48,8 @@ Conventions
 | `control_setup` | Turn on Musicless | <div dir="rtl">تفعيل «بلا موسيقى»</div> | Player button before consent; opens the first-run disclosure. |
 | `notice_working` | Removing music | <div dir="rtl">جارٍ إزالة الموسيقى</div> | Progress beneath the spinner. جارٍ إزالة الموسيقى is a familiar Arabic progress label, replacing the passive تُزال الموسيقى. |
 | `notice_done` | Music removal is on | <div dir="rtl">إزالة الموسيقى مفعّلة</div> | Not shown: screen readers hear it once when a wait ends and the video plays without its music. |
+| `skip_notice` | Skipped {seconds} s of silence | <div dir="rtl">تم تخطّي {seconds} ث من الصمت</div> | For a few seconds over the video after Musicless jumped over a silence (or music with no voice), beside Undo. Preserve {seconds}; it becomes a whole number. ث is the usual short form of ثانية. |
+| `skip_undo` | Undo | <div dir="rtl">تراجع</div> | Button beside skip_notice: back to where the silence began, which then plays. |
 | `notice_blocked` | Play | <div dir="rtl">تشغيل</div> | The name of the round play button in the middle of the video when the browser needs a click before it plays sound (read by screen readers; the button shows only the play sign). |
 | `panel_title` | Couldn’t remove the music | <div dir="rtl">تعذّرت إزالة الموسيقى</div> | Title of the failure dialog; the reason follows it. تعذّرت = could not be done (no blame). |
 | `panel_retry` | Try again | <div dir="rtl">إعادة المحاولة</div> | Failure dialog action. Buttons use the verbal noun, as Chrome's and YouTube's Arabic do (إعادة المحاولة). |
@@ -83,6 +85,8 @@ Conventions
 | `popup_autostart_label` | Remove music by default | <div dir="rtl">إزالة الموسيقى افتراضيًا</div> | The default for every video the user opens; changing it doesn't change the video already playing. |
 | `popup_default_on` | Music is removed from every video you open.<br>Use {icon} in a video to restore its original sound. | <div dir="rtl">تُزال الموسيقى من كل فيديو تفتحه.<br>اضغط على {icon} في أي فيديو لاستعادة صوته الأصلي.</div> | Helper when the default is on. Preserve {icon}; it becomes the crossed-out note. |
 | `popup_one_video` | Every video you open keeps its original sound.<br>Use {icon} in a video to remove its music. | <div dir="rtl">كل فيديو تفتحه يحتفظ بصوته الأصلي.<br>اضغط على {icon} في أي فيديو لإزالة موسيقاه.</div> | Helper when the default is off. Preserve {icon}; it becomes the plain note. |
+| `popup_skip_label` | Skip long silences | <div dir="rtl">تخطّي فترات الصمت الطويلة</div> | Setting: jump over silences of a few seconds or more, including music with no voice, while music removal is on. Off by default. |
+| `popup_skip_hint` | Jumps over pauses and voiceless music of 3 seconds or more. | <div dir="rtl">يتخطّى الصمت والموسيقى الخالية من الكلام إذا طالت 3 ثوانٍ أو أكثر.</div> | Helper under popup_skip_label. |
 | `link_help` | Help | <div dir="rtl">مساعدة</div> | Link to the help (how Musicless works, what to do); reporting a problem is one link further. مساعدة without the article, as Google's menus. |
 | `link_help_url` | https://github.com/ieasybooks/musicless#using-musicless | <div dir="rtl">https://github.com/ieasybooks/musicless/blob/main/docs/help.ar.md</div> | Not translated as text: the address of the help in this language (README's "Using Musicless" in English, docs/help.ar.md in Arabic). |
 | `link_privacy` | Privacy policy | <div dir="rtl">سياسة الخصوصية</div> | The published privacy policy. |

@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as grid from "../../extension/grid.js";
+import * as silence from "../../extension/silence.js";
 import { PlaybackIntent } from "../../extension/playback-intent.js";
 import { StretchedPlayback as Stretched } from "../../extension/stretch.js";
 import { flush, load, plain } from "./sandbox.mjs";
@@ -13,7 +14,11 @@ class Video extends EventTarget {
     Object.assign(this, {
       currentSrc: "blob:a", src: "blob:a", srcObject: null, currentTime: 8, duration: 200, paused: false, ended: false,
       seeking: false, readyState: 4, volume: 1, muted: false, playbackRate: 1, preservesPitch: true, dataset: {},
+      buffered: { length: 1, start: () => 0, end: () => 200 }, ad: false,
     }, props);
+  }
+  closest(selector) {
+    return selector === ".ad-showing" && this.ad ? this : null;
   }
   // Like a browser, the events come after the call returns.
   pause() {
@@ -53,7 +58,7 @@ function sessionSandbox({ video: props, settings = {}, streams = { "blob:a": 1 }
   const graph = { ctx, original: { gain: param() }, output: { gain: param() }, element: {} };
   const reloads = [];
   const env = {
-    ...grid, PlaybackIntent,
+    ...grid, ...silence, PlaybackIntent,
     settings: { autoStart: true, consented: true, ...settings },
     resumeAudio() {},
     routeElement: () => {
@@ -529,3 +534,157 @@ for (const autoStart of [true, false]) {
     assert.equal(session.on, !autoStart);
   });
 }
+
+// Chunk k with a voice except in the quiet spans (media time).
+// A seek as a browser reports it: seeking, timeupdate (the clock moves), seeked.
+function seek(video, time) {
+  if (time !== undefined) video.currentTime = time;
+  video.seeking = true;
+  video.dispatchEvent(new Event("seeking"));
+  video.dispatchEvent(new Event("timeupdate"));
+  video.seeking = false;
+  video.dispatchEvent(new Event("seeked"));
+}
+
+function spoken(k, quiet = []) {
+  const samples = new Float32Array(grid.WINDOW_SAMPLES);
+  for (let i = 0; i < samples.length; i++) {
+    const time = grid.chunkStart(k) + i / grid.RATE;
+    if (!quiet.some(([from, to]) => from <= time && time < to)) samples[i] = 0.1 * Math.sin(i / 7);
+  }
+  return { ...chunk(k), left: samples, right: samples };
+}
+
+test("with Skip long silences on, a silence the voice is ready after is jumped over, and Undo plays it", () => {
+  const { session, video, engine } = sessionSandbox({ video: { currentTime: 2.5 }, settings: { skipSilence: true } });
+  engine.deliver({ ...spoken(0, [[2, 9]]), streamId: session.workerId });
+  engine.deliver({ ...spoken(1), streamId: session.workerId });
+  session.tick();
+  assert.ok(Math.abs(video.currentTime - (9 - silence.KEEP_AFTER)) < 0.05, `jumped to ${video.currentTime}`);
+  assert.equal(session.lastSkip, null, "shown once the seek lands");
+  seek(video);
+  assert.equal(Math.round(session.lastSkip.to - session.lastSkip.at), 6, "how far it jumped, for the notice");
+  const skipped = session.lastSkip;
+  seek(video, 30);
+  assert.equal(session.lastSkip, null, "a seek elsewhere closes the notice");
+  session.lastSkip = skipped;
+  video.currentTime = skipped.to;
+  session.undoSkip();
+  assert.ok(Math.abs(video.currentTime - 2) < 0.05, "back to where it began");
+  seek(video);
+  video.currentTime = 3;
+  session.tick();
+  assert.equal(video.currentTime, 3, "and it plays this time");
+});
+
+test("silences are not skipped with the setting off, in a silence the user seeked to, during an ad, or before the audio is ready", () => {
+  const off = sessionSandbox({ video: { currentTime: 2.5 } });
+  off.engine.deliver({ ...spoken(0, [[2, 9]]), streamId: off.session.workerId });
+  off.session.tick();
+  assert.equal(off.video.currentTime, 2.5, "off by default");
+
+  const shorts = sessionSandbox({ video: { currentTime: 2.5 }, settings: { skipSilence: true } });
+  shorts.env.location.pathname = "/shorts/abc";
+  shorts.engine.deliver({ ...spoken(0, [[2, 9]]), streamId: shorts.session.workerId });
+  shorts.session.tick();
+  assert.equal(shorts.video.currentTime, 2.5, "not in Shorts");
+
+  const sought = sessionSandbox({ video: { currentTime: 1 }, settings: { skipSilence: true } });
+  seek(sought.video, 5);
+  sought.engine.deliver({ ...spoken(0, [[2, 9]]), streamId: sought.session.workerId });
+  sought.session.tick();
+  assert.equal(sought.video.currentTime, 5, "the user went there");
+
+  const ad = sessionSandbox({ video: { currentTime: 2.5, ad: true }, settings: { skipSilence: true } });
+  ad.engine.deliver({ ...spoken(0, [[2, 9]]), streamId: ad.session.workerId });
+  ad.session.tick();
+  assert.equal(ad.video.currentTime, 2.5, "an ad plays as it is");
+
+  const unloaded = sessionSandbox({ video: { currentTime: 2.5, buffered: { length: 1, start: () => 0, end: () => 6 } }, settings: { skipSilence: true } });
+  unloaded.engine.deliver({ ...spoken(0, [[2, 9]]), streamId: unloaded.session.workerId });
+  unloaded.session.tick();
+  assert.equal(unloaded.video.currentTime, 2.5, "the video has not loaded where it would land");
+});
+
+test("a seek that replaces a skip is the user's: its silence plays, and no notice shows", () => {
+  const { session, video, engine } = sessionSandbox({ video: { currentTime: 2.5 }, settings: { skipSilence: true } });
+  engine.deliver({ ...spoken(0, [[2, 11]]), streamId: session.workerId });
+  engine.deliver({ ...spoken(1), streamId: session.workerId });
+  session.tick();
+  assert.ok(session.skipping, "on its way");
+  video.seeking = true;
+  video.dispatchEvent(new Event("seeking")); // ours
+  seek(video, 4); // the user scrubbed before it landed
+  assert.equal(session.lastSkip, null);
+  session.tick();
+  assert.equal(video.currentTime, 4, "the user's silence plays");
+});
+
+test("a silence the user went to plays to its end, even after its start is forgotten; the next one is skipped", () => {
+  const { session, video, engine } = sessionSandbox({ video: { currentTime: 1 }, settings: { skipSilence: true } });
+  seek(video, 3); // the user went into the silence
+  const seam = grid.chunkStart(1);
+  engine.deliver({ ...spoken(1, [[seam, seam + 5], [seam + 7, seam + 11]]), streamId: session.workerId });
+  engine.deliver({ ...spoken(2), streamId: session.workerId });
+  video.currentTime = seam + 1; // chunk 0, where it began, is gone
+  session.tick();
+  assert.equal(video.currentTime, seam + 1, "still the user's silence");
+  video.currentTime = seam + 6; // the voice
+  session.tick();
+  video.currentTime = seam + 7.5;
+  session.tick();
+  assert.ok(Math.abs(video.currentTime - (seam + 11 - silence.KEEP_AFTER)) < 0.05, `the next silence is skipped: ${video.currentTime}`);
+});
+
+test("a skip waits when it would land just before a chunk that is not ready", () => {
+  const { session, video, engine } = sessionSandbox({ video: { currentTime: 2.5 }, settings: { skipSilence: true } });
+  const seam = grid.chunkStart(1);
+  engine.deliver({ ...spoken(0, [[2, seam - 0.05]]), streamId: session.workerId }); // chunk 1 not made yet
+  session.tick();
+  assert.equal(video.currentTime, 2.5, "no jump into a hold");
+  engine.deliver({ ...spoken(1), streamId: session.workerId });
+  session.tick();
+  assert.ok(video.currentTime > seam - 1, `then it jumps: ${video.currentTime}`);
+});
+
+test("a user's seek that lands near where a skip was going still counts as the user's", () => {
+  const { session, video, engine } = sessionSandbox({ video: { currentTime: 2.5 }, settings: { skipSilence: true } });
+  engine.deliver({ ...spoken(0, [[2, 9]]), streamId: session.workerId });
+  engine.deliver({ ...spoken(1), streamId: session.workerId });
+  session.tick();
+  video.seeking = true;
+  video.dispatchEvent(new Event("seeking")); // ours
+  seek(video, video.currentTime - 0.2); // the user's, replacing it
+  assert.equal(session.lastSkip, null, "no notice for a skip that did not land");
+});
+
+test("a user's silence protects only itself: a short word between two pauses ends it, even between ticks", () => {
+  const { session, video, engine } = sessionSandbox({ video: { currentTime: 1 }, settings: { skipSilence: true } });
+  engine.deliver({ ...spoken(0, [[2, 6], [6.1, 11]]), streamId: session.workerId }); // a 100 ms word at 6 s
+  engine.deliver({ ...spoken(1), streamId: session.workerId });
+  seek(video, 3);
+  session.tick();
+  assert.equal(video.currentTime, 3, "the user's pause plays");
+  video.currentTime = 6.6; // the next tick is already past the word
+  session.tick();
+  assert.ok(Math.abs(video.currentTime - (11 - silence.KEEP_AFTER)) < 0.05, `the next pause is skipped: ${video.currentTime}`);
+});
+
+test("a skip waits until the video has a few seconds loaded where it lands", () => {
+  const { session, video, engine } = sessionSandbox({
+    video: { currentTime: 2.5, buffered: { length: 1, start: () => 0, end: () => 8.7 } }, settings: { skipSilence: true },
+  });
+  engine.deliver({ ...spoken(0, [[2, 9]]), streamId: session.workerId });
+  engine.deliver({ ...spoken(1), streamId: session.workerId });
+  session.tick();
+  assert.equal(video.currentTime, 2.5, "8.6 s is loaded, but only just");
+});
+
+test("a seek to where the video already was (Firefox's routing) does not stop a skip", () => {
+  const { session, video, engine } = sessionSandbox({ video: { currentTime: 2.5 }, settings: { skipSilence: true } });
+  seek(video, 2.5);
+  engine.deliver({ ...spoken(0, [[2, 9]]), streamId: session.workerId });
+  engine.deliver({ ...spoken(1), streamId: session.workerId });
+  session.tick();
+  assert.ok(video.currentTime > 8, `skipped: ${video.currentTime}`);
+});

@@ -34,6 +34,7 @@ video plays, and plays them in place of the original track.
 | `failures.js`, `navigation.js` | Failure messages and recovery actions in one policy; position-preserving page reloads shared by recovery and Back to the video. |
 | `player-glyph.js` | Geometry shared by the player button and the static glyph generator in `tools/icons.mjs`. |
 | `grid.js` | The model's numbers and the fixed window grid, shared by both sides (`tests/reference.py` mirrors them). |
+| `silence.js` | Skip long silences (off by default): each chunk's quiet runs in the separated voice, measured once when it arrives, and the skip `session.js` makes when the voice after a silence is ready and loaded. Music with no voice is silence there too. |
 | `stretch.js`, `third_party/soundtouch` | Pitch-preserving time-stretch for speeds other than 1x, made a slice at a time from where playback is. |
 | `popup.*`, `welcome.*`, `background.js`, `settings.js` | The toolbar popup, the first-run page, and the stored values: the automatic-removal setting and whether the user chose **Turn on Musicless** (`chrome.storage.sync`), the frame's token (`chrome.storage.local`), and the tab/frame/document identifiers for **Back to the video**, cleared on return or browser-session end (`chrome.storage.session`). |
 

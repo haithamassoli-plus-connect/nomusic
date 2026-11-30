@@ -24,7 +24,7 @@ test("importing settings does not access storage; consumers share one initial re
   assert.equal(s.reads(), 1);
   s.finish({ consented: true, autoStart: false });
   assert.equal(await first, await second);
-  assert.deepEqual(plain(s.settings), { autoStart: false, consented: true });
+  assert.deepEqual(plain(s.settings), { autoStart: false, skipSilence: false, consented: true });
 });
 
 test("a newer consent change wins over an older initial storage read", async () => {
@@ -33,7 +33,7 @@ test("a newer consent change wins over an older initial storage read", async () 
   s.change({ consented: { newValue: true } });
   s.finish({ consented: false, autoStart: false });
   await loading;
-  assert.deepEqual(plain(s.settings), { consented: true, autoStart: false });
+  assert.deepEqual(plain(s.settings), { consented: true, autoStart: false, skipSilence: false });
 });
 
 test("listeners hear changes only after the first read, which includes earlier ones", async () => {
@@ -43,9 +43,9 @@ test("listeners hear changes only after the first read, which includes earlier o
   s.change({ autoStart: { newValue: false } });
   assert.equal(seen.length, 0, "a half-read state (consent still at its default) must not be announced");
   s.finish({ consented: true, autoStart: true });
-  assert.deepEqual(plain(await loading), { autoStart: false, consented: true });
+  assert.deepEqual(plain(await loading), { autoStart: false, skipSilence: false, consented: true });
   s.change({ autoStart: { newValue: true } });
-  assert.deepEqual(seen, [{ autoStart: true, consented: true }]);
+  assert.deepEqual(seen, [{ autoStart: true, consented: true, skipSilence: false }]);
 });
 
 test("deleting a setting during initialization restores its default, not the old value", async () => {
@@ -67,7 +67,7 @@ test("sync changes notify subscribers; unrelated storage and unsubscribed listen
   s.change({ autoStart: { newValue: false } });
   stop();
   s.change({ consented: { newValue: true } });
-  assert.deepEqual(seen, [{ autoStart: false, consented: false }]);
+  assert.deepEqual(seen, [{ autoStart: false, consented: false, skipSilence: false }]);
   assert.equal(s.settings.consented, true);
 });
 

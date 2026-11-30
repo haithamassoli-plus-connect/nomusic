@@ -8,6 +8,8 @@
 //   click: YouTube's spinner with two words under it while the first audio is
 //   prepared; a round play button when the browser waits for a click to play
 //   sound.
+// - For a few seconds after Musicless skipped a silence, how long it was, with
+//   Undo, in the player's lower corner.
 // - The recovery dialog when Musicless could not remove the music, or, on a
 //   video that played before Musicless was turned on, to say that a reload will.
 
@@ -24,7 +26,11 @@ const TEXT = {
   retry: t("panel_retry"),
   reload: t("panel_reload"),
   original: t("panel_original"),
+  skipped: t("skip_notice"),
+  undo: t("skip_undo"),
 };
+const SKIP_SHOWN_MS = 5000;
+const seconds = new Intl.NumberFormat(t("locale_code"));
 // status -> [data-state, the tooltip (what a click does, as YouTube's own
 // "Mute" and "Unmute" say), what the live region says]
 const STATES = {
@@ -155,7 +161,7 @@ const minimized = (host) => host.classList.contains("ytp-player-minimized");
 let dialogs = 0;
 
 // What buttons put in the page: their elements, and their marks on the player.
-const PARTS = ".musicless-btn, .musicless-tip, .musicless-sr-only, .musicless-notice, .musicless-scrim, .musicless-dialog";
+const PARTS = ".musicless-btn, .musicless-tip, .musicless-sr-only, .musicless-notice, .musicless-skip, .musicless-scrim, .musicless-dialog";
 const MARKS = ["musicless-waiting", "musicless-blocked"];
 
 export class Button {
@@ -219,6 +225,8 @@ export class Button {
     this.live.setAttribute("role", "status");
 
     this.notice = this.buildNotice();
+    this.skip = this.buildSkip();
+    this.shownSkip = null;
     this.recovery = this.buildRecovery();
     this.onReposition = () => this.positionPanel();
     this.render();
@@ -255,6 +263,10 @@ export class Button {
     }
     if (waited) this.played = true;
     this.renderNotice(state, says, !this.played);
+    if (session.lastSkip !== this.shownSkip) {
+      this.shownSkip = session.lastSkip;
+      this.renderSkip(session.lastSkip);
+    }
     if (session.failure !== this.shownFailure) {
       this.shownFailure = session.failure;
       if (session.failure) {
@@ -324,6 +336,34 @@ export class Button {
       this.notice.tabIndex = blocked ? 0 : -1;
       attr(this.notice, "aria-hidden", blocked ? null : "true");
     }
+  }
+
+  // ---- a skipped silence ------------------------------------------------------
+
+  buildSkip() {
+    this.skipText = html("span", { className: "musicless-skip__text" });
+    const undo = html("button", { type: "button", className: "musicless-skip__undo", textContent: TEXT.undo });
+    undo.addEventListener("click", trusted(() => this.session.undoSkip()));
+    const skip = setLanguage(html("div", { className: "musicless-skip", hidden: true }, this.skipText, undo));
+    keepPointer(skip, "click");
+    keepKeys(skip);
+    return skip;
+  }
+
+  // Shown, and said by the live region, without taking focus; Undo can be reached with Tab.
+  renderSkip(skip) {
+    clearTimeout(this.skipTimer);
+    this.skip.hidden = !skip || !this.host;
+    if (this.skip.hidden) return;
+    const text = TEXT.skipped.replace("{seconds}", seconds.format(Math.round(skip.to - skip.at)));
+    this.skipText.textContent = text;
+    this.live.textContent = text;
+    // It stays while the pointer or the keyboard is on it.
+    const expire = () => {
+      if (this.skip.matches(":hover, :focus-within")) this.skipTimer = setTimeout(expire, 1000);
+      else this.skip.hidden = true;
+    };
+    this.skipTimer = setTimeout(expire, SKIP_SHOWN_MS);
   }
 
   markHost(host, mark = null) {
@@ -523,6 +563,7 @@ export class Button {
     if (this.live.parentElement !== host) host.append(this.live);
     const overlay = this.overlayHost();
     if (this.notice.parentElement !== overlay) overlay.append(this.notice);
+    if (this.skip.parentElement !== overlay) overlay.append(this.skip);
     // The player got its box back while a failure waits: show the dialog again.
     if (this.session.failure && this.recovery.hidden && !this.dismissed) this.openRecovery();
     else this.positionPanel();
@@ -555,6 +596,7 @@ export class Button {
     this.host = null;
     this.el.style.display = "none";
     this.notice.hidden = true;
+    this.skip.hidden = true;
     this.markHost(null);
     this.hideTip();
   }
@@ -565,7 +607,8 @@ export class Button {
     this.closeRecovery();
     this.markHost(null);
     this.video.removeEventListener("play", this.onPlay);
-    for (const part of [this.el, this.live, this.notice, this.tip]) part.remove();
+    clearTimeout(this.skipTimer);
+    for (const part of [this.el, this.live, this.notice, this.skip, this.tip]) part.remove();
   }
 }
 

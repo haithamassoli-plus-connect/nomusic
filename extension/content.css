@@ -20,6 +20,7 @@ iframe.musicless-engine {
 .musicless-btn,
 .musicless-tip,
 .musicless-notice,
+.musicless-skip,
 .musicless-dialog {
   box-sizing: border-box;
   font-family: "YouTube Noto", Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
@@ -29,6 +30,7 @@ iframe.musicless-engine {
    (such as YouTube) look as they do everywhere else, then the systems' Arabic
    faces. */
 .musicless-notice[lang="ar"],
+.musicless-skip[lang="ar"],
 .musicless-dialog[lang="ar"] {
   font-family: "YouTube Noto", Roboto, "Segoe UI", "SF Arabic", "Geeza Pro", "Noto Sans Arabic", "Noto Naskh Arabic UI", Tahoma, sans-serif;
 }
@@ -308,6 +310,42 @@ shorts-video > .musicless-notice[data-kind="action"] .musicless-notice__text { p
   .musicless-dialog__action { transition: transform 150ms ease-out, background-color 150ms ease-out; }
   .musicless-dialog__action:active { transform: scale(0.97); }
 }
+
+/* After a skipped silence: YouTube's pill in the player's lower start corner,
+   above its control bar, with Undo in the color of YouTube's text buttons. */
+.musicless-skip {
+  position: absolute;
+  z-index: 60;
+  bottom: 64px;
+  inset-inline-start: 12px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  padding-inline: 12px 4px;
+  border-radius: 8px;
+  background: rgba(28, 28, 28, 0.9);
+  color: #eee;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  white-space: nowrap;
+}
+.musicless-skip[hidden] { display: none; }
+.musicless-skip[lang="ar"] { font-size: 14px; }
+.musicless-skip__undo {
+  margin: 0;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  color: #3ea6ff;
+  font: inherit;
+  cursor: pointer;
+}
+.musicless-skip__undo:hover { background: rgba(255, 255, 255, 0.1); }
+.musicless-skip__undo:focus-visible { outline: 2px solid #fff; outline-offset: 0; }
+.ytp-big-mode .musicless-skip { bottom: 96px; font-size: 17px; line-height: 26px; }
 
 /* Fullscreen on a large screen: YouTube scales its controls up too. */
 .ytp-big-mode .musicless-spinner { width: 128px; height: 128px; margin: -64px 0 0 -64px; border-width: 12px; }

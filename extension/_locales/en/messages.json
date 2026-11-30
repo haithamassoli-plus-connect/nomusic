@@ -9,6 +9,8 @@
   "control_setup": { "message": "Turn on Musicless", "description": "Player button before consent; opens the first-run disclosure." },
   "notice_working": { "message": "Removing music", "description": "Under the spinner in the middle of the video while it waits a moment for the first audio without music (at the start, or after a jump)." },
   "notice_done": { "message": "Music removal is on", "description": "Said once by screen readers when a wait ends and the video plays without its music." },
+  "skip_notice": { "message": "Skipped {seconds} s of silence", "description": "Shown for a few seconds over the video after Musicless jumped over a silence (or music with no voice). Preserve {seconds}; it becomes a whole number." },
+  "skip_undo": { "message": "Undo", "description": "Button beside skip_notice: goes back to where the silence began and plays it." },
   "notice_blocked": { "message": "Play", "description": "Name, read by screen readers, of the round play button in the middle of the video when the browser needs a click before it plays sound." },
 
   "panel_title": { "message": "Couldn’t remove the music", "description": "Title of the failure dialog; the reason follows it." },
@@ -48,6 +50,8 @@
   "popup_autostart_label": {"message": "Remove music by default", "description": "The default for every video the user opens; changing it doesn't change the video already playing."},
   "popup_default_on": {"message": "Music is removed from every video you open.\nUse {icon} in a video to restore its original sound.", "description": "Helper when the default is on. Preserve {icon}; it becomes the crossed-out note."},
   "popup_one_video": {"message": "Every video you open keeps its original sound.\nUse {icon} in a video to remove its music.", "description": "Helper when the default is off. Preserve {icon}; it becomes the plain note."},
+  "popup_skip_label": {"message": "Skip long silences", "description": "Setting: jump over silences of a few seconds or more, including music with no voice, while music removal is on."},
+  "popup_skip_hint": {"message": "Jumps over pauses and voiceless music of 3 seconds or more.", "description": "Helper under popup_skip_label."},
   "link_help": { "message": "Help", "description": "Link to the help: how Musicless works and what to do; reporting a problem is one link further." },
   "link_help_url": { "message": "https://github.com/ieasybooks/musicless#using-musicless", "description": "Not translated: the address of the help in this language (README's \"Using Musicless\"; docs/help.ar.md for Arabic)." },
   "link_privacy": { "message": "Privacy policy" },

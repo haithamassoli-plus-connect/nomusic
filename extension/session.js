@@ -16,6 +16,7 @@ import { chunkIndex, chunkStart, OVERLAP_SAMPLES, RATE } from "./grid.js";
 import { createFailure } from "./failures.js";
 import { reloadPage } from "./navigation.js";
 import { PlaybackIntent } from "./playback-intent.js";
+import { findSkip, quietRuns, silenceAt } from "./silence.js";
 import { StretchedPlayback } from "./stretch.js";
 
 const AHEAD = 6; // chunks kept ready ahead of the playhead
@@ -69,7 +70,7 @@ export class Session {
     this.status = "off";
     this.graph = null;
     this.bus = null; // gain node of the current playback run, faded out on stop
-    this.chunks = new Map(); // k -> { buffer, validFrom, cut, print }
+    this.chunks = new Map(); // k -> { buffer, validFrom, cut, print, quiet }
     this.unchecked = new Set(); // chunks kept from an earlier worker, until the current one checked them
     this.sources = new Map(); // k -> AudioBufferSourceNode, or a StretchedPlayback (stretch.js)
     this.requested = null; // the last request sent to the worker
@@ -84,6 +85,10 @@ export class Session {
     this.engineLosses = 0;
     this.holdStarted = 0;
     this.blockedClick = null; // when the user clicked to start the sound, while it has not started
+    this.letPlay = false; // the user seeked (or Undo went) into a silence: it plays
+    this.letPlayUntil = Infinity; // where that silence ends, once known
+    this.skipping = null; // { from, to, at }: a skip on its way, until its seek lands
+    this.lastSkip = null; // the last skip that landed, for the button's notice and Undo
     this.lastClock = -1;
     this.lastClockChange = 0;
     this.ticks = 0;
@@ -98,11 +103,29 @@ export class Session {
       this.listeners.push([type, handler]);
     };
     on("seeking", () => {
+      // A second seek before ours landed replaces it: what lands is the user's.
+      if (this.skipping?.seen) this.skipping = null;
+      else if (this.skipping) this.skipping.seen = true;
+      this.seekFrom = this.lastClock; // where it was (timeupdate moves lastClock before seeked)
       this.stopAll();
       this.requested = null; // the current chunk is needed from the new position
       this.wake();
     });
-    on("seeked", () => this.resync());
+    on("seeked", () => {
+      // Ours if it landed where the skip went; any other seek is the user's
+      // (or the page's), and a silence it lands in plays.
+      // A seek to where the video already was (Firefox's routing, audio.js)
+      // changes nothing; the clock is read a few times a second.
+      const skip = this.skipping;
+      this.skipping = null;
+      if (skip && Math.abs(video.currentTime - skip.to) < 0.25) this.lastSkip = skip;
+      else if (Math.abs(video.currentTime - this.seekFrom) > 0.5) {
+        this.lastSkip = null; // the user went elsewhere: Undo no longer applies
+        this.letPlay = true;
+        this.letPlayUntil = Infinity;
+      }
+      this.resync();
+    });
     on("playing", () => this.resync());
     on("play", () => {
       resumeAudio();
@@ -207,6 +230,8 @@ export class Session {
       this.sourceUrl = url;
       this.failure = null; // a failure belonged to the previous source
       this.stats.firstAudioMs = null;
+      this.skipping = this.lastSkip = null; // they belonged to the previous source
+      this.letPlay = false;
       // Player choices belong to one video; each new source uses the default.
       if (url) this.on = this.settings.autoStart;
       if (this.on && url) this.startSource();
@@ -360,7 +385,8 @@ export class Session {
     const buffer = ctx.createBuffer(2, message.left.length, RATE);
     buffer.copyToChannel(message.left, 0);
     buffer.copyToChannel(message.right, 1);
-    this.chunks.set(message.k, { buffer, validFrom: message.validFrom, cut: message.cut, print: message.print });
+    const quiet = quietRuns(message.left, message.right, message.k, message.validFrom);
+    this.chunks.set(message.k, { buffer, validFrom: message.validFrom, cut: message.cut, print: message.print, quiet });
     this.unchecked.delete(message.k);
     this.stats.made++;
     if (DEBUG) {
@@ -474,6 +500,50 @@ export class Session {
       if (this.sources.get(k) === source) this.sources.delete(k);
     };
     if (DEBUG && this.stats.firstAudioMs === null) this.stats.firstAudioMs = performance.now() - this.stats.started;
+  }
+
+  // Jump over the silence the playhead is in, when the video has the audio
+  // after it loaded and its voice is ready: no hold, no wait. Regular videos
+  // only (not Shorts or embeds), not during an ad, and not in a silence the
+  // user seeked into or went back to with Undo.
+  skipSilence(last) {
+    const video = this.video;
+    if (video.paused || video.seeking || this.skipping || video.readyState < 3 || !Number.isFinite(video.duration)) return;
+    if (video.closest(".ad-showing") || /^\/(shorts|embed)\//.test(location.pathname)) return;
+    const time = video.currentTime;
+    const quietOf = (k) => (this.unchecked.has(k) ? undefined : this.chunks.get(k)?.quiet);
+    if (this.letPlay) {
+      // Until the user's silence ends: the voice is back, or playback went past its known end.
+      const silence = silenceAt(quietOf, time, last, video.duration);
+      if ((!silence && quietOf(chunkIndex(time))) || time > this.letPlayUntil) this.letPlay = false;
+      else if (silence?.known) this.letPlayUntil = silence.to;
+      if (this.letPlay) return;
+    }
+    const skip = findSkip(quietOf, time, last, video.duration);
+    if (!skip) return;
+    // The video too must have a few seconds loaded where it lands.
+    const until = Math.min(skip.to + 3, video.duration);
+    const loaded = [...Array(video.buffered.length).keys()].some((i) => video.buffered.start(i) <= skip.to && until <= video.buffered.end(i));
+    if (!loaded || !this.readyAt(skip.to, 1, last)) return;
+    this.trace({ e: "skip", from: +skip.from.toFixed(2), to: +skip.to.toFixed(2) });
+    this.skipping = { ...skip, at: time };
+    video.currentTime = skip.to;
+  }
+
+  // The button's Undo: back to where the silence began, and it plays this time.
+  undoSkip() {
+    const skip = this.lastSkip;
+    if (!skip || this.video.closest(".ad-showing")) return;
+    this.lastSkip = null;
+    this.video.currentTime = skip.from;
+    this.update();
+  }
+
+  // Whether the voice is ready to play from `time` without a hold: its chunk,
+  // and the next one unless the seam is more than `lead` seconds away.
+  readyAt(time, lead, last) {
+    const k = chunkIndex(time);
+    return this.playable(k, time) && (k >= last || time < chunkStart(k + 1) - lead || this.playable(k + 1, chunkStart(k + 1)));
   }
 
   // Make time-stretched audio up to STRETCH_AHEAD past the context's clock.
@@ -609,8 +679,7 @@ export class Session {
       return;
     }
     const lead = this.intent.held ? 3 : 0.5;
-    const needed = !blocked && this.playable(k, time) &&
-      (k >= last || time < chunkStart(k + 1) - lead || this.playable(k + 1, chunkStart(k + 1)));
+    const needed = !blocked && this.readyAt(time, lead, last);
     if (needed || !playing || !audible) {
       if (this.intent.held) this.intent.release();
     } else if (video.readyState >= 3 || this.intent.held || blocked) {
@@ -622,6 +691,7 @@ export class Session {
       this.fail("slow");
       return;
     }
+    if (this.settings.skipSilence && playing && audible && !blocked && !this.intent.held) this.skipSilence(last);
 
     // A video can stall without pausing (network, or the site's own buffering):
     // its clock stops, so our audio must stop too until it moves again. And
@@ -699,6 +769,8 @@ export class Session {
       ahead: this.bufferedAhead(),
       chunks: [...this.chunks.keys()].sort((a, b) => a - b),
       holding: this.intent.held,
+      lastSkip: this.lastSkip,
+      quiet: [...this.chunks].map(([k, { quiet }]) => [k, quiet.map((run) => run.map((time) => +time.toFixed(2)))]),
       wantsPlay: this.intent.wantsPlay,
       context: this.graph?.ctx.state ?? null,
       originalGain: this.graph?.original.gain.value ?? null,

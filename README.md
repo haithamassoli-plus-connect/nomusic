@@ -82,6 +82,10 @@ removes it when it closes.
   Then select the music note on any video where you want to remove the music.
   Changing the default affects videos you open afterward. The player button
   changes only the current video.
+- **Skip long silences.** In the same menu, turn on **Skip long silences**. While
+  music removal is on, Musicless jumps over pauses of 3 seconds or more,
+  including music that leaves no voice behind (an intro, say). Each time, it
+  says how much it skipped; select **Undo** to go back and hear it.
 - **If a play button appears in the middle**, press it to start the sound.
 - **If music removal fails**, the video pauses and stays silent. Choose
   **Try again** or **Reload page** when offered, or choose **Play original sound**

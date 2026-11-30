@@ -30,6 +30,7 @@ function hint() {
 // `consented` stays false until the user turns Musicless on, here or on the first-run page.
 function render(stored) {
   $("autoStart").checked = stored.autoStart;
+  $("skipSilence").checked = stored.skipSilence;
   hint();
   show(stored.consented);
 }
@@ -39,6 +40,9 @@ $("accept").addEventListener("click", async () => {
   $("done").hidden = false;
   show(true);
   $("autoStart").focus();
+});
+$("skipSilence").addEventListener("change", () => {
+  chrome.storage.sync.set({ skipSilence: $("skipSilence").checked });
 });
 $("autoStart").addEventListener("change", () => {
   hint();
