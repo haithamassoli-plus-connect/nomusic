@@ -407,16 +407,21 @@ test("two given-up runs the shared model never answers do not hold the tab while
   w.start();
   w.ready();
   w.stream(1);
-  w.feed(1, 60);
+  w.feed(1, 90); // through chunk 6, so its run is ready and waits in the tab
   for (const k of [2, 4, 6]) {
     w.want(1, [{ k, from: grid.chunkStart(k) + 1 }], { position: grid.chunkStart(k) + 1 });
     await w.advance();
   }
-  assert.equal(w.runs().length, 2, "both slots hold given-up runs");
+  assert.equal(w.runs().length, 2, "both slots hold given-up runs; chunk 6's run waits in the tab");
+  let pongs = 0;
   for (let i = 0; i < 9; i++) {
+    const before = w.modelPort.sent.length;
     await w.advance(5000);
-    if (w.modelPort.sent.at(-1).type === "ping") w.fromModel({ type: "pong" }); // alive, but those two never come back
+    // Alive: every ping is answered, but the two given-up runs never come back.
+    for (const message of w.modelPort.sent.slice(before)) if (message.type === "ping") { w.fromModel({ type: "pong" }); pongs++; }
   }
+  assert.ok(pongs > 0, "the model kept answering pings");
+  assert.equal(w.runs().length, 2, "and chunk 6's run was never posted");
   const fatal = w.errors().find((message) => message.fatal);
   assert.ok(fatal, "within the silence deadline the connection is given up, so the tab starts a new worker");
   assert.match(fatal.message, /stopped/);
