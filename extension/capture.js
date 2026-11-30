@@ -27,8 +27,9 @@
 
   const NS = "musicless";
   const AUDIO_CODECS = /mp4a|opus/i;
-  const STREAM_LIMIT = 16 * 2 ** 20; // ~14 minutes of YouTube audio
-  const TOTAL_LIMIT = 48 * 2 ** 20; // across all streams on the page
+  const MOBILE_SAFARI = typeof MediaSource === "undefined" && typeof ManagedMediaSource !== "undefined";
+  const STREAM_LIMIT = MOBILE_SAFARI ? 6 * 2 ** 20 : 16 * 2 ** 20; // ~5 min on iPhone, ~14 min elsewhere
+  const TOTAL_LIMIT = MOBILE_SAFARI ? 12 * 2 ** 20 : 48 * 2 ** 20; // across all streams on the page
   const MAX_ENTRIES = 10000; // per stream; a player's stay far below
   const MAX_STREAMS = 64;
   const MAX_HEADER = 256 * 1024; // a format header is a few kilobytes: past this, parts are media
@@ -296,11 +297,77 @@
     enforceTotal();
   }
 
+  // Desktop and iPad browsers expose MediaSource; iPhone Safari exposes
+  // ManagedMediaSource (and ManagedSourceBuffer) instead. In WebKit, Managed*
+  // subclasses inherit methods from MediaSource / SourceBuffer, so hook each
+  // method once on the prototype that owns it rather than wrapping inherited
+  // methods a second time.
+  const MS_CTORS = [
+    typeof MediaSource !== "undefined" ? MediaSource : null,
+    typeof ManagedMediaSource !== "undefined" ? ManagedMediaSource : null,
+  ].filter(Boolean);
+  const isMediaSource = (object) => MS_CTORS.some((Ctor) => object instanceof Ctor);
+
+  const hooked = new WeakMap(); // owner prototype -> Set of hooked method names
+  function hookMethod(proto, name, wrap) {
+    let owner = proto;
+    while (owner && !Object.prototype.hasOwnProperty.call(owner, name)) {
+      owner = Object.getPrototypeOf(owner);
+    }
+    if (!owner || typeof owner[name] !== "function") return;
+    let names = hooked.get(owner);
+    if (!names) hooked.set(owner, (names = new Set()));
+    if (names.has(name)) return;
+    names.add(name);
+    owner[name] = wrap(owner[name]);
+  }
+
+  function hookSourceBufferProto(sbProto) {
+    if (!sbProto) return;
+    hookMethod(sbProto, "appendBuffer", (nativeAppend) => function (data) {
+      const result = nativeAppend.apply(this, arguments);
+      safely(() => {
+        const info = buffers.get(this);
+        if (!info || !streams.has(info.streamId)) return;
+        const view = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
+        appended(info, this.timestampOffset, view.slice());
+      });
+      return result;
+    });
+
+    hookMethod(sbProto, "remove", (nativeRemove) => function (start, end) {
+      const result = nativeRemove.apply(this, arguments);
+      safely(() => {
+        const info = buffers.get(this);
+        if (info) record(info.streamId, { kind: "remove", bufferId: info.bufferId, start: Number(start), end: Number(end) });
+      });
+      return result;
+    });
+
+    hookMethod(sbProto, "abort", (nativeAbort) => function () {
+      const result = nativeAbort.apply(this, arguments);
+      safely(() => {
+        const info = buffers.get(this);
+        if (info) record(info.streamId, { kind: "abort", bufferId: info.bufferId });
+      });
+      return result;
+    });
+
+    hookMethod(sbProto, "changeType", (nativeChangeType) => function (mime) {
+      const result = nativeChangeType.apply(this, arguments);
+      safely(() => {
+        const info = buffers.get(this);
+        if (info) record(info.streamId, { kind: "changeType", bufferId: info.bufferId, mime: String(mime) });
+      });
+      return result;
+    });
+  }
+
   const nativeCreateObjectURL = URL.createObjectURL;
   URL.createObjectURL = function (object) {
     const url = nativeCreateObjectURL.apply(this, arguments);
     safely(() => {
-      if (!(object instanceof MediaSource)) return;
+      if (!isMediaSource(object)) return;
       urls.set(object, url);
       const id = streamFor(object);
       streams.get(id).url = url;
@@ -309,94 +376,54 @@
     return url;
   };
 
-  const msProto = MediaSource.prototype;
-  const nativeAdd = msProto.addSourceBuffer;
-  msProto.addSourceBuffer = function (mime) {
-    const sourceBuffer = nativeAdd.apply(this, arguments);
-    safely(() => {
-      if (!AUDIO_CODECS.test(String(mime))) return;
-      const streamId = streamFor(this);
-      const bufferId = nextId++;
-      buffers.set(sourceBuffer, { streamId, bufferId });
-      streams.get(streamId).buffers.set(bufferId, { bufferId, mime: String(mime) });
-      record(streamId, { kind: "buffer", bufferId, mime: String(mime) });
-      post(describe(streamId));
-    });
-    return sourceBuffer;
-  };
+  if (typeof SourceBuffer !== "undefined") hookSourceBufferProto(SourceBuffer.prototype);
+  if (typeof ManagedSourceBuffer !== "undefined") hookSourceBufferProto(ManagedSourceBuffer.prototype);
 
-  // A removed buffer's audio is gone from the element: from the copy too, and
-  // from a subscriber's.
-  const nativeRemoveBuffer = msProto.removeSourceBuffer;
-  msProto.removeSourceBuffer = function (sourceBuffer) {
-    const result = nativeRemoveBuffer.apply(this, arguments);
-    safely(() => {
-      const info = buffers.get(sourceBuffer);
-      const stream = streams.get(info?.streamId);
-      if (!stream) return;
-      buffers.delete(sourceBuffer);
-      stream.buffers.delete(info.bufferId);
-      stream.headers.delete(info.bufferId);
-      stream.log = stream.log.filter((entry) => entry.bufferId !== info.bufferId);
-      stream.bytes = stream.log.reduce((sum, entry) => sum + (entry.bytes?.byteLength ?? 0), 0);
-      if (stream.subscribed) post({ type: "event", streamId: info.streamId, entry: { kind: "removeBuffer", bufferId: info.bufferId } });
-    });
-    return result;
-  };
+  for (const Ctor of MS_CTORS) {
+    const msProto = Ctor.prototype;
+    if (!msProto) continue;
 
-  const nativeEnd = msProto.endOfStream;
-  msProto.endOfStream = function () {
-    const result = nativeEnd.apply(this, arguments);
-    safely(() => {
-      const id = streamIds.get(this);
-      if (id) record(id, { kind: "end" });
-    });
-    return result;
-  };
-
-  const sbProto = SourceBuffer.prototype;
-  const nativeAppend = sbProto.appendBuffer;
-  sbProto.appendBuffer = function (data) {
-    const result = nativeAppend.apply(this, arguments);
-    safely(() => {
-      const info = buffers.get(this);
-      if (!info || !streams.has(info.streamId)) return;
-      const view = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
-      appended(info, this.timestampOffset, view.slice());
-    });
-    return result;
-  };
-
-  const nativeRemove = sbProto.remove;
-  sbProto.remove = function (start, end) {
-    const result = nativeRemove.apply(this, arguments);
-    safely(() => {
-      const info = buffers.get(this);
-      if (info) record(info.streamId, { kind: "remove", bufferId: info.bufferId, start: Number(start), end: Number(end) });
-    });
-    return result;
-  };
-
-  const nativeAbort = sbProto.abort;
-  sbProto.abort = function () {
-    const result = nativeAbort.apply(this, arguments);
-    safely(() => {
-      const info = buffers.get(this);
-      if (info) record(info.streamId, { kind: "abort", bufferId: info.bufferId });
-    });
-    return result;
-  };
-
-  if (sbProto.changeType) {
-    const nativeChangeType = sbProto.changeType;
-    sbProto.changeType = function (mime) {
-      const result = nativeChangeType.apply(this, arguments);
+    hookMethod(msProto, "addSourceBuffer", (nativeAdd) => function (mime) {
+      const sourceBuffer = nativeAdd.apply(this, arguments);
       safely(() => {
-        const info = buffers.get(this);
-        if (info) record(info.streamId, { kind: "changeType", bufferId: info.bufferId, mime: String(mime) });
+        hookSourceBufferProto(Object.getPrototypeOf(sourceBuffer));
+        if (!AUDIO_CODECS.test(String(mime))) return;
+        const streamId = streamFor(this);
+        const bufferId = nextId++;
+        buffers.set(sourceBuffer, { streamId, bufferId });
+        streams.get(streamId).buffers.set(bufferId, { bufferId, mime: String(mime) });
+        record(streamId, { kind: "buffer", bufferId, mime: String(mime) });
+        post(describe(streamId));
+      });
+      return sourceBuffer;
+    });
+
+    // A removed buffer's audio is gone from the element: from the copy too, and
+    // from a subscriber's.
+    hookMethod(msProto, "removeSourceBuffer", (nativeRemoveBuffer) => function (sourceBuffer) {
+      const result = nativeRemoveBuffer.apply(this, arguments);
+      safely(() => {
+        const info = buffers.get(sourceBuffer);
+        const stream = streams.get(info?.streamId);
+        if (!stream) return;
+        buffers.delete(sourceBuffer);
+        stream.buffers.delete(info.bufferId);
+        stream.headers.delete(info.bufferId);
+        stream.log = stream.log.filter((entry) => entry.bufferId !== info.bufferId);
+        stream.bytes = stream.log.reduce((sum, entry) => sum + (entry.bytes?.byteLength ?? 0), 0);
+        if (stream.subscribed) post({ type: "event", streamId: info.streamId, entry: { kind: "removeBuffer", bufferId: info.bufferId } });
       });
       return result;
-    };
+    });
+
+    hookMethod(msProto, "endOfStream", (nativeEnd) => function () {
+      const result = nativeEnd.apply(this, arguments);
+      safely(() => {
+        const id = streamIds.get(this);
+        if (id) record(id, { kind: "end" });
+      });
+      return result;
+    });
   }
 
   // Firefox stops a copy of Musicless that is removed without a word to it,

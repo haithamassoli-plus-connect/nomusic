@@ -10,7 +10,9 @@ you built on a laptop if it differs.
 
 On Linux, before the tag:
 
-1. **Version.** `extension/manifest.json` `version` is what the stores see.
+1. **Version.** `extension/manifest.json` `version` is what the stores see
+   (keep `MARKETING_VERSION` in `safari/Musicless.xcodeproj/project.pbxproj`
+   aligned with it; `package-safari.sh` checks that they match).
    Choose the next version before testing; stores reject a version they have
    already accepted. The tag will be `v` followed by that version.
 2. **Changelog and policy.** Move the changes for this version out of
@@ -219,7 +221,45 @@ The first time only:
 Upload the Chrome zip, with the same listing text, to the Edge Add-ons
 dashboard.
 
-## 8. Repository settings
+## 8. Apple App Store (Safari for Mac, iPhone, and iPad)
+
+The Safari Web Extension is packaged as a universal macOS + iOS + iPadOS app
+in `safari/` (`com.ieasybooks.musicless`). The model and ONNX Runtime Web
+binaries are never committed to git; stage them before archiving in Xcode:
+
+```sh
+./setup.sh                    # requires Python 3.12+ on macOS
+./scripts/package-safari.sh   # writes dist/safari-extension/ with Safari's manifest
+```
+
+If you also run `./scripts/package.sh` on the same checkout, re-run
+`./scripts/package-safari.sh` afterward (rebuilding `content.bundle.js` updates
+its timestamp and triggers the Xcode stale-stage check). To confirm provenance
+against the attested GitHub Release zip, unzip `musicless-<version>.zip` and
+run `diff -rq <unzipped> dist/safari-extension` — only `manifest.json` and
+`safari-silence.js` should differ.
+
+Keep `MARKETING_VERSION` in `safari/Musicless.xcodeproj/project.pbxproj`
+aligned with `extension/manifest.json` (`package-safari.sh` verifies this), and
+increment `CURRENT_PROJECT_VERSION` for each App Store Connect upload. Run
+**Product → Clean Build Folder** before archiving iOS if extension files were
+deleted or renamed (iOS `.appex` bundles share their root with the executable
+and `Info.plist`, so incremental copies do not `--delete`).
+
+1. Open `safari/Musicless.xcodeproj` in Xcode on macOS.
+2. Archive **Musicless (macOS)** (`Any Mac`) and **Musicless (iOS)** (`Any iOS Device`),
+   then choose **Distribute App → App Store Connect** to upload both builds.
+3. Verify the uploaded build through **TestFlight** on Mac, iPhone, and iPad
+   (enable the extension in Safari Settings, allow all three YouTube domains,
+   turn Musicless on, and check Watch, Short, Embed, Silent mode, fullscreen,
+   and multi-tab return).
+4. Fill in App Store Connect using [app-store-listing.md](app-store-listing.md)
+   (English + Arabic copy, **Data Not Collected** privacy label, screenshots,
+   and App Review Notes) and submit for review.
+5. Publish Safari install links on the website and README only after the App
+   Store listing is live.
+
+## 9. Repository settings
 
 When setting up or reviewing the repository:
 

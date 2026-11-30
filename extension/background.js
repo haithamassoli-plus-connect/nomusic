@@ -14,7 +14,11 @@ async function openWelcome() {
 }
 
 chrome.runtime.onInstalled.addListener(({ reason }) => {
-  if (reason === chrome.runtime.OnInstalledReason.INSTALL) openWelcome();
+  // Seed the handshake token on install/update so content scripts can read it
+  // from storage without waking an idle background script.
+  engineToken().catch(() => {});
+  // Safari does not define chrome.runtime.OnInstalledReason, only the string.
+  if (reason === "install") openWelcome();
 });
 
 // The hidden frame's secret (see engine.js), made here and nowhere else.

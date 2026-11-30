@@ -13,6 +13,20 @@ ort.env.logLevel = "error";
 const MODEL_URL = new URL("./model/spleeter-2stems.onnx", import.meta.url).href;
 export const INPUT_SHAPE = [2, 1, FRAMES, BINS];
 
+// Yield one macrotask so higher-priority jobs posted during a run can enter
+// the queue before the next pick, without setTimeout clamping in hidden frames.
+function yieldTurn() {
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      port1.close();
+      port2.close();
+      resolve();
+    };
+    port2.postMessage(null);
+  });
+}
+
 // Lower priority values run first; equal priorities run in arrival order.
 export function createModel() {
   let session = null;
@@ -48,7 +62,7 @@ export function createModel() {
       while (queue.length) {
         // A run holds this thread until it ends, so jobs posted meanwhile (from
         // any tab) are still waiting as messages: let them in, then pick.
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        await yieldTurn();
         try {
           await load();
         } catch (error) {
