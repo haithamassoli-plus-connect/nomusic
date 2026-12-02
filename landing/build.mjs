@@ -68,7 +68,6 @@ await cp(join(here, 'THIRD_PARTY.md'), join(out, 'licenses/THIRD_PARTY.md'));
 
 for (const [lang, c] of Object.entries(content)) {
   const a = audioCopy[lang];
-  const videoUrl = `https://youtu.be/${c.videoId}`;
   const logo = lang === 'ar' ? 'musicless-logo-ar' : 'musicless-logo';
   const paperLogo = await readFile(join(repo, 'assets/brand', logo + '-paper.svg'), 'base64');
   const poster = `<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">
@@ -77,6 +76,19 @@ for (const [lang, c] of Object.entries(content)) {
   <image href="data:image/svg+xml;base64,${paperLogo}" x="345" y="230" width="590" height="125"/>
 </svg>`;
   await writeFile(join(out, 'assets', `poster-${lang}.svg`), poster);
+  function renderVideo({ videoId, label, title = label }, portrait = false) {
+    const url = portrait ? `https://www.youtube.com/shorts/${videoId}` : `https://youtu.be/${videoId}`;
+    const cover = portrait ? `firefox-setup-${lang}.webp` : `poster-${lang}.svg`;
+    return `<figure class="video${portrait ? ' tutorial' : ''}">
+      <div class="film">
+        <a class="film-play" href="${url}" data-video-id="${videoId}" data-video-title="${escape(title)}">
+          <img src="/assets/${cover}" alt="" width="${portrait ? 720 : 1280}" height="${portrait ? 1280 : 720}"${portrait ? ' loading="lazy"' : ''}>
+          <span class="play-circle">${play}</span><span>${label}</span>
+        </a>
+      </div>
+      <figcaption><a class="youtube-link" href="${url}">${c.youtube}</a></figcaption>
+    </figure>`;
+  }
   // The landing (page '') and the text pages share the head, header and footer.
   const pageUrl = (page, code = lang) => `${origin}/${code}/${page}`;
   const head = ({ page, title, description, assets, rootScript = '', xDefault = '' }) => `<head>
@@ -164,13 +176,7 @@ ${head({ page: '', title: c.title, description: c.description, rootScript, xDefa
 
     <section id="film" class="film-section" aria-labelledby="film-title" data-youtube-section>
       <h2 id="film-title">${c.film}</h2>
-      <div class="film">
-        <a class="film-play" href="${videoUrl}" data-video-id="${c.videoId}">
-          <img src="/assets/poster-${lang}.svg" alt="" width="1280" height="720">
-          <span class="play-circle">${play}</span><span>${c.watch}</span>
-        </a>
-      </div>
-      <a class="youtube-link" href="${videoUrl}">${c.youtube}</a>
+      ${renderVideo({ videoId: c.videoId, title: c.film, label: c.watch })}
     </section>
 
     <section id="how" class="how" aria-labelledby="how-title" data-youtube-section>
@@ -183,8 +189,8 @@ ${head({ page: '', title: c.title, description: c.description, rootScript, xDefa
 
     <section id="questions" class="questions" aria-labelledby="questions-title">
       <h2 id="questions-title">${c.faqTitle}</h2>
-      <div class="faq-list" data-youtube-questions>${c.faqs.map(([q, a]) => `
-        <details><summary>${q}<span class="plus" aria-hidden="true"></span></summary><p>${a}</p></details>`).join('')}
+      <div class="faq-list" data-youtube-questions>${c.faqs.map(([q, ...answer]) => `
+        <details><summary>${q}<span class="plus" aria-hidden="true"></span></summary>${answer.map(part => typeof part === 'string' ? `<p>${part}</p>` : renderVideo(part, true)).join('')}</details>`).join('')}
       </div>
       <div class="faq-list" data-files-questions hidden>${a.faqs.map(([q, answer]) => `
         <details><summary>${q}<span class="plus" aria-hidden="true"></span></summary><p>${answer}</p></details>`).join('')}

@@ -27,9 +27,17 @@ Musicless works in Firefox, Brave Nightly and Vivaldi on Android.
 
 Install [Musicless from the Chrome Web Store](https://chromewebstore.google.com/detail/musicless/fllcnhpmoanojfbncfpdencchjlgphco),
 then reload any YouTube tabs that were already open. The store keeps it up to
-date. In Brave Nightly on Android, enable **Android extensions** at
-`brave://flags/#brave-android-extensions` and relaunch. If the store offers
-**Add to desktop**, request **Desktop site** for the store page to install it.
+date.
+
+In Brave Nightly on Android, paste the following address into the address bar:
+
+```text
+brave://flags/#brave-android-extensions
+```
+
+Enable **Android extensions** and relaunch Brave Nightly. Open the Musicless
+store listing. If it offers **Add to Desktop**, turn on **Desktop site** for
+that tab, then tap **Add to Chrome**.
 
 ### Firefox Add-ons
 
