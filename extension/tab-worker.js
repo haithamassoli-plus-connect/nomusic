@@ -8,6 +8,7 @@
 // decoding stays in this per-tab worker.
 
 import { configKey, createDemuxer } from "./demux.js";
+import { canWrap, decodeInFrame } from "./web-audio-decode.js";
 import { connectModel } from "./model-client.js";
 import { analyze, resample, synthesize } from "./dsp.js";
 import { applyFades, chunkIndex, chunkStart, RATE, WINDOW_SAMPLES, WINDOW_SECONDS } from "./grid.js";
@@ -17,8 +18,11 @@ const GAP_TOLERANCE = 0.005;
 const LEAD_TOLERANCE = 0.3; // the page asks from 0.25 s before the playhead
 // Encoded audio kept behind the playhead. Players hold at most ~10 minutes of
 // audio in their own buffers; seeking further back makes them append it again.
+// Safari keeps the full 15-minute window so backward seeks into buffered audio
+// stay covered, while MAX_STREAM_BYTES caps memory at 16 MiB for iOS Jetsam.
+const IN_SAFARI = new URL(import.meta.url).protocol === "safari-web-extension:";
 const KEEP_BEHIND_SECONDS = 900;
-const MAX_STREAM_BYTES = 64 * 2 ** 20; // far more than 30 minutes of the audio players send
+const MAX_STREAM_BYTES = IN_SAFARI ? 16 * 2 ** 20 : 64 * 2 ** 20; // ~14 min on Safari, >30 min elsewhere
 let port = null;
 let model = null;
 // stream id -> { id, buffers, frames, removed, bytes, ended, duration, wanted, done, carried, replayed, playing, position }
@@ -167,6 +171,7 @@ function check(stream) {
 
 // Some builds (e.g. open-source Chromium) cannot decode AAC.
 function decodable(config) {
+  if (typeof AudioDecoder === "undefined") return Promise.resolve(canWrap(config));
   const key = configKey(config);
   if (!supported.has(key)) supported.set(key, AudioDecoder.isConfigSupported(config).then((result) => result.supported, () => false));
   return supported.get(key);
@@ -309,6 +314,11 @@ function ready(stream, k, from) {
 // however it ends.
 async function decode(frames, counts) {
   const first = frames[0].time;
+  if (typeof AudioDecoder === "undefined") {
+    const { channels, rate } = await decodeInFrame(frames);
+    counts.outputs += frames.length;
+    return [{ channels, rate, start: first }];
+  }
   const last = frames[frames.length - 1];
   const seconds = last.time + last.duration - first;
   const byRate = new Map(); // output sample rate -> { channels, placed }

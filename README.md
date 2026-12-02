@@ -13,15 +13,15 @@ then watch as usual.
 
 It’s for anyone who wants to watch with less music, whether for religious
 reasons or personal preference. Some music can remain, especially quiet
-background music behind speech. Everything runs on your computer.
+background music behind speech. Everything runs on your device.
 
 Musicless was called nomusic before its first release.
 
 ## Install
 
 Musicless works on a computer in Chrome, Edge, Brave and other Chromium
-browsers (version 111 or newer), and in Firefox (version 153 or newer). It does
-not run in phone browsers.
+browsers (version 111 or newer), and in Firefox (version 153 or newer).
+Musicless works in Firefox, Brave Nightly and Vivaldi on Android.
 
 ### Chrome Web Store
 
@@ -29,14 +29,24 @@ Install [Musicless from the Chrome Web Store](https://chromewebstore.google.com/
 then reload any YouTube tabs that were already open. The store keeps it up to
 date.
 
+In Brave Nightly on Android, paste the following address into the address bar:
+
+```text
+brave://flags/#brave-android-extensions
+```
+
+Enable **Android extensions** and relaunch Brave Nightly. Open the Musicless
+store listing. If it offers **Add to Desktop**, turn on **Desktop site** for
+that tab, then tap **Add to Chrome**.
+
 ### Firefox Add-ons
 
-Musicless is on its way to Firefox Add-ons, which keeps it up to date. Until
-it is listed there, you can try it from a GitHub Release (below).
+Install [Musicless from Firefox Add-ons](https://addons.mozilla.org/firefox/addon/musicless/)
+on desktop or Android, then reload any open YouTube tabs.
 
 ### A GitHub Release
 
-For Chrome, Edge, Brave and other Chromium browsers:
+For Chrome, Edge, Brave and other Chromium browsers on desktop:
 
 1. Download `musicless-<version>.zip` and `SHA256SUMS` from the
    [releases](https://github.com/ieasybooks/musicless/releases) into the
@@ -57,9 +67,8 @@ For Chrome, Edge, Brave and other Chromium browsers:
    toolbar popup, under the same words). Until you do, Musicless does not remove
    music; its button on the player opens that page.
 
-Firefox keeps only add-ons that Mozilla has signed, so once Musicless is
-listed, install it from Firefox Add-ons. To try the release's
-`musicless-<version>-firefox.zip` instead, open `about:debugging`, choose
+For a temporary install in desktop Firefox, download the release's
+`musicless-<version>-firefox.zip`, open `about:debugging`, choose
 **This Firefox**, then **Load Temporary Add-on**, and pick the zip. Firefox
 removes it when it closes.
 
@@ -67,21 +76,21 @@ removes it when it closes.
 
 - **Start watching.** Choose **Turn on Musicless** after installation, then open YouTube.
   If YouTube was already open, reload that page. You can also turn Musicless
-  on from its icon in the browser toolbar.
+  on from your browser’s extensions menu.
 - **Give it a moment.** Musicless removes music automatically. A video
   usually takes 1 to 2 seconds to start on a typical laptop. You’ll see the
   loading spinner and **Removing music** while you wait. Jumping ahead in a
   video may cause another short pause.
-- **Restore original sound.** Click the crossed-out music note in the video.
-  Its tooltip says **Restore original sound**. Click it again to **Remove music**.
-  The button is next to captions on a regular YouTube video, and among the
-  top buttons on Shorts and supported embedded videos.
-- **Choose videos yourself.** Open Musicless from the browser toolbar and
-  turn off **Remove music by default**. Then click the music note on any
-  video where you want to remove the music. The default applies to every video you open;
-  changing it leaves the current video alone. Player-button choices last only
-  for that video.
-- **If a play button appears in the middle**, click it to start the sound.
+- **Restore original sound.** Select the crossed-out music note in the video.
+  Its tooltip says **Restore original sound**. Select it again to **Remove music**.
+  Look beside captions on regular videos, in the action row on Shorts (above Like
+  on Android), or in the top row on supported embedded videos.
+- **Choose videos yourself.** Open Musicless from your browser’s extensions
+  menu. Turn off **Remove music by default**.
+  Then select the music note on any video where you want to remove the music.
+  Changing the default affects videos you open afterward. The player button
+  changes only the current video.
+- **If a play button appears in the middle**, press it to start the sound.
 - **If music removal fails**, the video pauses and stays silent. Choose
   **Try again** or **Reload page** when offered, or choose **Play original sound**
   to continue with the unprocessed audio, including any music. Copy-protected videos, such as rentals, can
@@ -99,18 +108,19 @@ Help in Arabic: [استخدام «بلا موسيقى»](docs/help.ar.md).
 - **Some music may remain.** Quiet background music behind speech is
   particularly difficult to remove. Voices can also sound a little duller.
   Musicless cannot guarantee completely music-free playback.
-- **It uses your computer.** Music removal uses your processor and about
-  400 MB of memory, shared across tabs. Slower computers may need more time.
-  The memory is freed a few minutes after the last video is paused or closed.
+- **It uses your device’s processor.** In our tests, music removal used up to
+  about 400 MB of extra memory, shared across tabs. Slower devices may need
+  more time. The memory is freed a few minutes after the last video is paused
+  or closed.
 - **Live streams may pause.** Watching a little behind the live broadcast
   reduces the pauses.
-- **YouTube on a computer only.** Phone browsers and other video services
-  are not supported.
+- **Watch YouTube in your browser.** If an Android link opens in the YouTube app,
+  open the video in the browser where you installed Musicless.
 
 ## Privacy
 
 Musicless processes the audio already loaded by the YouTube player on your
-computer. Audio is used only to remove background music during playback. It
+device. Audio is used only to remove background music during playback. It
 is not uploaded, shared, or saved as an audio file. The developer receives no
 audio, browsing history, identifiers, or usage analytics. There is no account.
 

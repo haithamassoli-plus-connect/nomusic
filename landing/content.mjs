@@ -2,6 +2,11 @@ export const stores = {
   chrome: 'https://chromewebstore.google.com/detail/musicless/fllcnhpmoanojfbncfpdencchjlgphco',
   firefox: 'https://addons.mozilla.org/firefox/addon/musicless/',
 };
+const uBlockOrigin = 'https://addons.mozilla.org/android/addon/ublock-origin/';
+const backgroundPlay = 'https://addons.mozilla.org/android/addon/video-background-play-fix/';
+
+const firefoxApp = 'https://play.google.com/store/apps/details?id=org.mozilla.firefox';
+const vivaldiApp = 'https://play.google.com/store/apps/details?id=com.vivaldi.browser';
 
 export const content = {
   en: {
@@ -13,7 +18,7 @@ export const content = {
     headline: 'Keep the voices.<br><span>Skip the music.</span>',
     intro: 'Musicless removes most background music from YouTube videos and keeps the voices. Turn it on once, then watch as usual.',
     install: 'Add to {browser}', chromeStore: 'Chrome Web Store', firefoxStore: 'Firefox Add-ons',
-    watch: 'See it in action', free: 'Free. No sign-up. Works in desktop browsers only.',
+    watch: 'See it in action', free: 'Free. No sign-up. Works on computers and in some <a href="#android-setup">Android browsers</a>.',
     film: 'Meet Musicless', videoId: 'WlYffUgWqxU',
     youtube: 'Watch on YouTube',
     stepsTitle: 'Set it up once. Watch as usual.',
@@ -23,18 +28,24 @@ export const content = {
       ['Make yourself comfortable', 'Watch videos, Shorts or live streams. Musicless gets to work automatically.'],
     ],
     control: 'You’re always in control.',
-    controlBody: 'Click the music-note button in the video to restore the original sound. Click again to remove the music.',
+    controlBody: 'Use the music-note button in the video to restore the original sound. Press it again to remove the music.',
     faqTitle: 'A few things to know',
     faqs: [
       ['Will every bit of music disappear?', 'Not always. Some music can remain, especially quiet music behind speech, and voices can sound a little different. Musicless keeps speech and singing. Try it with the videos you watch.'],
-      ['Where does it work?', 'On YouTube videos, Shorts and live streams, on a computer. Use Chrome, Firefox or another Chromium-based browser. Musicless doesn’t support mobile browsers or other video sites.'],
-      ['Does it upload what I’m watching?', 'No. Music removal happens on your computer. Musicless doesn’t upload or save your audio, and doesn’t collect your viewing history.'],
-      ['Why does the video pause at the start?', 'Musicless usually needs 1–2 seconds to prepare the sound on a typical laptop. Seeking can cause another short pause. Slower computers may need longer.'],
-      ['Can I choose which videos it works on?', 'Yes. Open Musicless in your browser toolbar and turn off “Remove music by default”. Then use the music-note button in any video you want to process.'],
+      ['Where does it work?', 'It works on YouTube videos, Shorts and live streams. On a computer, use Chrome, Firefox or another Chromium-based browser. On Android, Musicless works in Firefox and Vivaldi.'],
+      ['How do I use Musicless on Android?',
+        `<span id="android-setup">We recommend <strong>Firefox</strong> because it supports extensions on Android. Chrome for Android doesn’t.</span> <a href="${firefoxApp}">Install Firefox</a>, open <a href="${stores.firefox}">Musicless on Firefox Add-ons</a> in Firefox, and tap “Add to Firefox”.`,
+        `You can also install <a href="${uBlockOrigin}">uBlock Origin</a> to block ads and <a href="${backgroundPlay}">Video Background Play Fix</a> to keep listening to YouTube when you switch apps or turn off the screen.`,
+        { videoId: 'Ax8_m3MRzTw', label: 'Watch the Firefox setup video' },
+        `If you prefer a browser like Chrome, <a href="${vivaldiApp}">install <strong>Vivaldi</strong></a>. It has built-in ad blocking and can play YouTube audio in the background. Open <a href="${stores.chrome}">Musicless in the Chrome Web Store</a> in Vivaldi, and tap “Add to Vivaldi”. Other Chromium-based browsers with extension support may also work.`,
+        'Firefox and Vivaldi both support picture-in-picture. Play the video in full screen, then go to your phone’s home screen to keep watching in a small window.'],
+      ['Does it upload what I’m watching?', 'No. Music removal happens on your device. Musicless doesn’t upload or save your audio, and doesn’t collect your viewing history.'],
+      ['Why does the video pause at the start?', 'Musicless usually needs 1–2 seconds to prepare the sound on a typical laptop. Seeking can cause another short pause. Slower devices may need longer.'],
+      ['Can I choose which videos it works on?', 'Yes. Open Musicless from your browser’s extensions menu. Turn off “Remove music by default”. Then use the music-note button in any video you want to process.'],
     ],
     footer: 'Free software, from', parent: 'EasyBooks',
     about: 'About', privacy: 'Privacy policy', terms: 'Terms of use', support: 'Contact &amp; support', source: 'Source code',
-    footerNav: 'Project links', updated: 'Last updated: November 20, 2026',
+    footerNav: 'Project links', updated: 'Last updated: November 24, 2026',
   },
   ar: {
     name: 'بلا موسيقى', dir: 'rtl', language: 'العربية', chooseLanguage: 'اختر اللغة',
@@ -44,8 +55,8 @@ export const content = {
     how: 'كيف تعمل؟', questions: 'أسئلة شائعة', initiative: 'من الكتب المُيسّرة',
     headline: 'شاهد ما تحب.<br><span>بلا موسيقى.</span>',
     intro: 'تُزيل إضافة «بلا موسيقى» معظم موسيقى الخلفية من فيديوهات YouTube وتُبقي الأصوات البشرية. فعّلها مرة، ثم شاهد كالمعتاد.',
-    install: 'أضفها إلى {browser}', chromeStore: 'سوق Chrome الإلكتروني', firefoxStore: 'إضافات Firefox',
-    watch: 'شاهد كيف تعمل', free: 'مجانية وبلا تسجيل. تعمل في متصفح الحاسوب فقط.',
+    install: 'أضفها إلى {browser}', chromeStore: 'متجر Chrome', firefoxStore: 'إضافات Firefox',
+    watch: 'شاهد كيف تعمل', free: 'مجانية وبلا تسجيل. تعمل على الحاسوب وفي بعض <a href="#android-setup">متصفحات أندرويد</a>.',
     film: 'تعرّف على «بلا موسيقى»', videoId: 'awPy38aeyqQ',
     youtube: 'شاهد على YouTube',
     stepsTitle: 'فعّلها مرة. وشاهد كالمعتاد.',
@@ -59,13 +70,19 @@ export const content = {
     faqTitle: 'قبل أن تبدأ',
     faqs: [
       ['هل تختفي الموسيقى تمامًا؟', 'ليس دائمًا. قد تبقى بعض الموسيقى، خصوصًا الموسيقى الخافتة خلف الكلام، وقد تتغير جودة الأصوات قليلًا. تُبقي الإضافة الكلام والغناء. جرّبها مع الفيديوهات التي تشاهدها.'],
-      ['أين تعمل الإضافة؟', 'تعمل مع فيديوهات YouTube وShorts والبث المباشر على الحاسوب، باستخدام Chrome أو Firefox أو أي متصفح آخر مبني على Chromium. لا تدعم الإضافة متصفحات الهواتف أو مواقع الفيديو الأخرى.'],
-      ['هل يُرسَل الصوت إلى أي جهة؟', 'لا. تُزال الموسيقى على حاسوبك. لا ترسل الإضافة الصوت إلى أي مكان ولا تحفظه، ولا تجمع سجل مشاهدتك.'],
-      ['لماذا يتوقف الفيديو قليلًا في البداية؟', 'يستغرق تجهيز الصوت عادةً من ثانية إلى ثانيتين على حاسوب محمول عادي. وقد يتوقف الفيديو قليلًا عند الانتقال إلى موضع آخر. الحواسيب الأبطأ قد تحتاج إلى وقت أطول.'],
-      ['هل يمكنني اختيار الفيديوهات بنفسي؟', 'نعم. افتح الإضافة من شريط أدوات المتصفح وأوقف «إزالة الموسيقى افتراضيًا». ثم اضغط على أيقونة النوتة الموسيقية في أي فيديو تريد إزالة الموسيقى منه.'],
+      ['أين تعمل الإضافة؟', 'تعمل مع فيديوهات YouTube وShorts والبث المباشر. على الحاسوب، استخدم Chrome أو Firefox أو متصفحًا آخر مبنيًا على Chromium. على أندرويد، تعمل الإضافة في Firefox وVivaldi.'],
+      ['كيف أستخدم «بلا موسيقى» على أندرويد؟',
+        `<span id="android-setup">ننصح بمتصفح <strong>Firefox</strong> على أندرويد لأنه يدعم إضافات مثل «بلا موسيقى»، بينما لا يدعمها Chrome على أندرويد.</span> <a href="${firefoxApp}">ثبّت Firefox</a>، ثم افتح فيه <a href="${stores.firefox}">صفحة «بلا موسيقى» في متجر إضافات Firefox</a> واضغط على «<bdi lang="en">Add to Firefox</bdi>».`,
+        `يمكنك تثبيت <a href="${uBlockOrigin}">uBlock Origin</a> لحجب الإعلانات، و<a href="${backgroundPlay}">Video Background Play Fix</a> ليستمر صوت الفيديو في الخلفية عند الانتقال إلى تطبيق آخر أو إطفاء الشاشة.`,
+        { videoId: 'wFPQmvZWeNg', label: 'شاهد شرح الإعداد في Firefox' },
+        `إذا كنت تفضّل متصفحًا يشبه Chrome، <a href="${vivaldiApp}">فثبّت <strong>Vivaldi</strong></a>. يتيح لك حجب الإعلانات وتشغيل صوت YouTube في الخلفية دون إضافات. افتح فيه <a href="${stores.chrome}">صفحة «بلا موسيقى» في سوق Chrome الإلكتروني</a> واضغط على «الإضافة إلى Vivaldi». وقد تعمل «بلا موسيقى» أيضًا في متصفحات أخرى مبنية على Chromium وتدعم الإضافات.`,
+        'يدعم Firefox وVivaldi وضع «صورة داخل صورة». شغّل الفيديو بملء الشاشة ثم عُد إلى الشاشة الرئيسية للهاتف لمواصلة مشاهدته في نافذة صغيرة.'],
+      ['هل يُرسَل الصوت إلى أي جهة؟', 'لا. تُزال الموسيقى على جهازك. لا ترسل الإضافة الصوت إلى أي مكان ولا تحفظه، ولا تجمع سجل مشاهدتك.'],
+      ['لماذا يتوقف الفيديو قليلًا في البداية؟', 'يستغرق تجهيز الصوت عادةً من ثانية إلى ثانيتين على حاسوب محمول عادي. وقد يتوقف الفيديو قليلًا عند الانتقال إلى موضع آخر. قد تحتاج الأجهزة الأبطأ إلى وقت أطول.'],
+      ['هل يمكنني اختيار الفيديوهات بنفسي؟', 'نعم. افتح الإضافة من قائمة الإضافات في متصفحك. أوقف «إزالة الموسيقى افتراضيًا». ثم اضغط على أيقونة النوتة الموسيقية في أي فيديو تريد إزالة الموسيقى منه.'],
     ],
     footer: 'برمجيات مجانية من', parent: 'الكتب المُيسّرة',
     about: 'عن الإضافة', privacy: 'سياسة الخصوصية', terms: 'شروط الاستخدام', support: 'التواصل والدعم', source: 'الشيفرة المصدرية',
-    footerNav: 'روابط المشروع', updated: 'آخر تحديث: 20 نوفمبر 2026',
+    footerNav: 'روابط المشروع', updated: 'آخر تحديث: 24 نوفمبر 2026',
   },
 };

@@ -30,34 +30,77 @@ class Video extends EventTarget {
   }
 }
 
-function sessionSandbox({ video: props, settings = {}, streams = { "blob:a": 1 }, StretchedPlayback = Stretched } = {}) {
+function sessionSandbox({ video: props, settings = {}, streams = { "blob:a": 1 }, StretchedPlayback = Stretched, safari = false, document = { hidden: false } } = {}) {
   let now = 1000;
   const param = () => ({ value: 1, setTargetAtTime() {}, setValueAtTime() {}, linearRampToValueAtTime() {}, cancelScheduledValues() {} });
   const started = [];
-  const ctx = {
-    currentTime: 0, state: "running", sampleRate: 48000,
-    createBuffer: (channels, length, rate) => {
-      const data = Array.from({ length: channels }, () => new Float32Array(length));
-      return {
-        duration: length / rate, length, sampleRate: rate, numberOfChannels: channels,
-        copyToChannel(source, channel) { if (ArrayBuffer.isView(source)) data[channel].set(source.subarray(0, length)); },
-        copyFromChannel(target, channel, from = 0) { target.set(data[channel].subarray(from, from + target.length)); },
-      };
-    },
-    createGain: () => ({ gain: param(), context: ctx, connect() {}, disconnect() {} }),
-    createBufferSource: () => {
-      const source = { playbackRate: { value: 1 }, connect() {}, disconnect() {}, stop() {}, start: (when, offset) => started.push({ source, when, offset }) };
-      return source;
-    },
+  const makeContext = () => {
+    const c = {
+      currentTime: 0, state: "running", sampleRate: 48000,
+      createBuffer: (channels, length, rate) => {
+        const data = Array.from({ length: channels }, () => new Float32Array(length));
+        return {
+          duration: length / rate, length, sampleRate: rate, numberOfChannels: channels,
+          copyToChannel(source, channel) { if (ArrayBuffer.isView(source)) data[channel].set(source.subarray(0, length)); },
+          copyFromChannel(target, channel, from = 0) { target.set(data[channel].subarray(from, from + target.length)); },
+        };
+      },
+      createGain: () => ({ gain: param(), context: c, connect() {}, disconnect() {} }),
+      createBufferSource: () => {
+        const source = {
+          context: c,
+          playbackRate: { value: 1 },
+          connect(dest) {
+            if (dest?.context && dest.context !== c) throw new Error("InvalidAccessError: mismatched AudioContext");
+          },
+          disconnect() {},
+          stop() {},
+          start: (when, offset) => started.push({ source, when, offset }),
+        };
+        return source;
+      },
+    };
+    return c;
   };
+  let ctx = makeContext();
   const graph = { ctx, original: { gain: param() }, output: { gain: param() }, element: {} };
   const reloads = [];
+  const setOriginalAudible = (g, audible) => {
+    if (!g) return;
+    g.original.gain.value = audible ? 1 : 0;
+    if (safari && g.video) {
+      if (!audible) {
+        if (g.video.dataset.musiclessUserMuted === undefined) g.video.dataset.musiclessUserMuted = g.video.muted ? "1" : "0";
+        g.video.dataset.musiclessNativeSilence = "1";
+        g.video.muted = true;
+      } else {
+        const userMuted = g.video.dataset.musiclessUserMuted === "1";
+        delete g.video.dataset.musiclessNativeSilence;
+        delete g.video.dataset.musiclessUserMuted;
+        g.video.muted = userMuted;
+      }
+    }
+  };
   const env = {
     ...grid, PlaybackIntent,
+    IN_SAFARI: safari,
+    isMuted: (v) => (safari && v.dataset.musiclessUserMuted !== undefined ? v.dataset.musiclessUserMuted === "1" : v.muted),
+    setOriginalAudible,
+    originalGain: (g) => g?.original.gain.value ?? null,
+    releaseRoute: (v) => { if (graph.video === v) setOriginalAudible(graph, true); },
+    refreshSafariAudio: () => {
+      env.refreshed = (env.refreshed ?? 0) + 1;
+      graph.ctx.state = "closed";
+      ctx = makeContext();
+      graph.ctx = ctx;
+      return ctx;
+    },
     settings: { autoStart: true, consented: true, ...settings },
     resumeAudio() {},
-    routeElement: () => {
+    routeElement: (v) => {
       env.routed = (env.routed ?? 0) + 1;
+      graph.video = v;
+      if (safari && graph.ctx.state === "closed") graph.ctx = ctx;
       return graph;
     },
     performance: { now: () => now },
@@ -72,6 +115,7 @@ function sessionSandbox({ video: props, settings = {}, streams = { "blob:a": 1 }
     URL,
     t: (key) => key, // i18n.js: failure messages by key
     StretchedPlayback,
+    document,
   };
   const { settings: preferences, ...globals } = env;
   Object.assign(globals, load("failures.js", { t: env.t }), load("navigation.js", env));
@@ -529,3 +573,191 @@ for (const autoStart of [true, false]) {
     assert.equal(session.on, !autoStart);
   });
 }
+
+test("in Safari, logical user mute drives output gain and hidden paused tabs release the engine quickly", async () => {
+  const doc = { hidden: true };
+  const { session, video, graph, engine, advance } = sessionSandbox({
+    safari: true,
+    document: doc,
+    video: { currentTime: 3, muted: true, volume: 0.75, dataset: { musiclessUserMuted: "0" } },
+  });
+  assert.equal(graph.output.gain.value, 0.75, "native muted does not mute separated output when logical user is unmuted");
+  assert.equal(session.attached, true);
+  engine.deliver({ ...chunk(0), streamId: session.workerId });
+  engine.deliver({ ...chunk(1), streamId: session.workerId });
+  session.tick();
+  video.pause();
+  await flush();
+  session.tick();
+  advance(6000);
+  session.tick();
+  assert.equal(session.attached, false, "hidden paused Safari tab sleeps after 5 s");
+});
+
+test("in Safari, a frozen AudioContext clock refreshes at 1x and 0.5x without false positives, and fails closed past the retry cap", () => {
+  for (const rate of [1, 0.5]) {
+    const { session, video, graph, engine, env, advance } = sessionSandbox({
+      safari: true,
+      video: { currentTime: 3, playbackRate: rate, muted: false, volume: 1 },
+    });
+    engine.deliver({ ...chunk(0), streamId: session.workerId });
+    engine.deliver({ ...chunk(1), streamId: session.workerId });
+    session.tick();
+    assert.equal(session.sources.size > 0, true);
+
+    // Rapid ticks within a single audio buffer must NOT falsely refresh.
+    for (let i = 0; i < 4; i++) {
+      advance(10);
+      video.currentTime += 0.01 * rate;
+      session.tick();
+    }
+    assert.equal(env.refreshed ?? 0, 0, `no false refresh on rapid ticks (${rate}x)`);
+
+    // Sustained 1 s with AudioContext.currentTime stuck at 0 while video plays
+    // (including intervening drift resyncs) refreshes the context.
+    for (let i = 0; i < 4; i++) {
+      advance(250);
+      video.currentTime += 0.25 * rate;
+      session.tick();
+    }
+    assert.equal(env.refreshed, 1, `refreshed frozen Safari AudioContext at ${rate}x`);
+    assert.equal(session.anchor.context, graph.ctx, "anchor re-created on the fresh context");
+
+    // If recreated contexts remain frozen, refresh at most MAX_CTX_REFRESHES then fail closed.
+    for (let i = 0; i < 12 && !session.failure; i++) {
+      advance(250);
+      video.currentTime += 0.25 * rate;
+      session.tick();
+    }
+    assert.equal(env.refreshed, 2, `capped Safari AudioContext refreshes at ${rate}x`);
+    assert.equal(session.failure?.reason, "audio", `failed closed after persistent frozen clock at ${rate}x`);
+  }
+});
+
+test("in Safari, a chunk arriving right after AudioContext replacement re-anchors instead of scheduling on the old clock", () => {
+  const { session, graph, engine, env, started } = sessionSandbox({
+    safari: true,
+    video: { currentTime: 3, muted: false, volume: 1 },
+  });
+  engine.deliver({ ...chunk(0), streamId: session.workerId });
+  session.tick();
+  graph.ctx.currentTime = 120;
+  session.resync();
+  assert.equal(session.anchor.ctx, 120);
+
+  // Simulate gesture-triggered refresh between ticks: new ctx starts at 0.
+  env.refreshSafariAudio();
+  started.length = 0;
+  engine.deliver({ ...chunk(1), streamId: session.workerId });
+  assert.equal(session.anchor.context, graph.ctx, "re-anchored to fresh context");
+  assert.equal(session.anchor.ctx, 0);
+  assert.ok(started.every((s) => s.when < 20), "chunks scheduled on the new clock, not minutes ahead");
+});
+
+test("in Safari, tick re-asserts native silence if a page script removes the attribute", () => {
+  const { session, video } = sessionSandbox({
+    safari: true,
+    video: { currentTime: 3, muted: false, volume: 1 },
+  });
+  assert.equal(video.dataset.musiclessNativeSilence, "1");
+  assert.equal(video.muted, true);
+  delete video.dataset.musiclessNativeSilence;
+  video.muted = false;
+  session.tick();
+  assert.equal(video.dataset.musiclessNativeSilence, "1");
+  assert.equal(video.muted, true);
+});
+
+test("in Safari, a context swap after the last source ended clears the stale bus and schedules cleanly", () => {
+  const { session, graph, engine, env } = sessionSandbox({
+    safari: true,
+    video: { currentTime: 3, muted: false, volume: 1 },
+  });
+  engine.deliver({ ...chunk(0), streamId: session.workerId });
+  session.tick();
+  assert.equal(session.sources.size, 1);
+  // Last source ends naturally, leaving sources empty while this.bus is still set.
+  for (const source of session.sources.values()) source.onended();
+  assert.equal(session.sources.size, 0);
+  assert.notEqual(session.bus, null);
+
+  env.refreshSafariAudio();
+  session.resync();
+  assert.equal(session.bus.context, graph.ctx, "re-created bus on the fresh AudioContext");
+});
+
+test("in Safari, a session whose video missed refresh rebinds its closed AudioContext on the next tick", () => {
+  const { session, graph, engine, env } = sessionSandbox({
+    safari: true,
+    video: { currentTime: 3, muted: false, volume: 1 },
+  });
+  engine.deliver({ ...chunk(0), streamId: session.workerId });
+  session.tick();
+  const staleCtx = graph.ctx;
+  const freshCtx = env.refreshSafariAudio();
+  // Simulate a video that was transiently detached during refreshSafariAudio(),
+  // so its graph still holds the closed context until tick() calls routeElement().
+  graph.ctx = staleCtx;
+  session.tick();
+  assert.equal(session.graph.ctx, freshCtx, "rebound closed context via routeElement()");
+  assert.notEqual(session.status, "blocked");
+});
+
+test("in Safari, a hidden audio-interrupted tab detaches without calling play() and survives a >30 s sleep on wake", async () => {
+  for (const viaWake of [false, true]) {
+    const doc = { hidden: true };
+    let playCalls = 0;
+    const { session, video, graph, engine, advance } = sessionSandbox({
+      safari: true,
+      document: doc,
+      video: { currentTime: 3, muted: false, volume: 1 },
+    });
+    const origPlay = video.play.bind(video);
+    video.play = () => { playCalls++; return origPlay(); };
+
+    engine.deliver({ ...chunk(0), streamId: session.workerId });
+    session.tick();
+    await flush();
+    assert.equal(session.attached, true);
+    assert.equal(session.intent.held, false, "playing normally before interruption");
+    playCalls = 0;
+
+    // Safari interrupts the AudioContext while the tab is hidden -> Musicless holds the video.
+    graph.ctx.state = "interrupted";
+    session.tick();
+    await flush();
+    assert.equal(session.intent.held, true);
+    assert.equal(video.paused, true);
+    assert.equal(session.status, "blocked");
+
+    // After HIDDEN_SLEEP_MS (5 s), the session detaches its engine while keeping the hold.
+    advance(6000);
+    session.tick();
+    assert.equal(session.attached, false, "released engine on hidden interrupted tab");
+    assert.equal(session.asleep, true);
+    assert.equal(session.intent.held, true, "kept playback hold while dormant");
+    assert.equal(session.intent.wantsPlay, true, "preserved user play intent");
+
+    // Sleeping past HOLD_LIMIT_MS (60 s > 30 s) must NOT call play() while dormant.
+    advance(60000);
+    session.tick();
+    await flush();
+    assert.equal(session.attached, false);
+    assert.equal(playCalls, 0, "did not resume video while dormant");
+
+    // Returning with a running AudioContext reattaches with a fresh hold deadline
+    // (no immediate "slow" failure) and resumes once the worker confirms cached chunks.
+    doc.hidden = false;
+    graph.ctx.state = "running";
+    if (viaWake) session.wake();
+    else session.tick();
+    assert.equal(session.attached, true, `re-attached on return (viaWake=${viaWake})`);
+    assert.equal(session.asleep, false);
+    assert.equal(session.failure, null, `fresh hold deadline prevents immediate slow failure (viaWake=${viaWake})`);
+
+    engine.deliver({ type: "checked", streamId: session.workerId, chunks: [0] });
+    await flush();
+    assert.equal(session.intent.held, false, `resumed playback once chunks confirmed (viaWake=${viaWake})`);
+    assert.equal(session.status, "on");
+  }
+});
