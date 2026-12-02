@@ -111,3 +111,14 @@ test('the fallback retries inference once and keeps the primary when Spleeter re
   assert.ok(retainedDb(input, restored) > -0.1);
   assert.equal(runs, 5);
 });
+
+test('the fallback keeps the primary when Spleeter is even quieter', async () => {
+  const input = [Float32Array.from({ length: WINDOW_SAMPLES }, (_, i) => Math.sin(2 * Math.PI * i / 200))];
+  const primary = [input[0].map(sample => sample * 0.2)];
+  const fallback = createVoiceFallback(async () => ({
+    async run(magnitude) { return new Float32Array(magnitude.length).fill(0.15); },
+  }));
+  // The primary retains about -14 dB and triggers the check, but -16.5 dB
+  // does not restore any of the level even though it passes the fallback floor.
+  assert.equal(await fallback(input, primary), primary);
+});

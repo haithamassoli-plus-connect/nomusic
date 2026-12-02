@@ -20,7 +20,8 @@ export function createVoiceFallback(load) {
   let session;
   return async (input, primary) => {
     // Low retention can also mean the window contained only music.
-    if (!(retainedDb(input, primary) < WIPED_DB)) return primary;
+    const primaryDb = retainedDb(input, primary);
+    if (!(primaryDb < WIPED_DB)) return primary;
     session ??= load().catch(error => {
       console.error('Musicless audio: Spleeter unavailable', error);
       return null;
@@ -33,7 +34,7 @@ export function createVoiceFallback(load) {
       const mask = await voice.run(magnitude).catch(() => voice.run(magnitude));
       const { left, right } = synthesize(spec, mask);
       const fallback = input.length === 1 ? [left] : [left, right];
-      if (retainedDb(input, fallback) > VOICE_DB) return fallback;
+      if (retainedDb(input, fallback) > Math.max(VOICE_DB, primaryDb)) return fallback;
     } catch (error) {
       console.error('Musicless audio: Spleeter failed', error);
     }

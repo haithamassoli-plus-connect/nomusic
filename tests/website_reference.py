@@ -74,9 +74,9 @@ def voices(stereo, model, voice_model=None):
         planes = np.stack([spec[0].real, spec[0].imag, spec[1].real, spec[1].imag])[None].astype(np.float32)
         y = _sessions[model].run(None, {"x": planes})[0][0].astype(np.float64)
         y = istft(np.stack([y[0] + 1j * y[1], y[2] + 1j * y[3]]))
-        if voice_model is not None and retained_db(block, y) < -12:
+        if voice_model is not None and (primary_db := retained_db(block, y)) < -12:
             voice = separate_voice(block, voice_model)
-            if retained_db(block, voice) > -18:
+            if retained_db(block, voice) > max(-18, primary_db):
                 y = voice
         if k > 0:
             y[:, :OVERLAP] *= rise
