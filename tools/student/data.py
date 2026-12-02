@@ -4,17 +4,16 @@ Distillation needs only the model's input: the teacher (the shipped model)
 gives the target mask for any window. Known stems are still used where we have
 them, to weigh the loss by the music in the mix and to score the result.
 
-Sources, all local (DATA, default: the detector's data folder, built by
-pr/64's tools/detector.py fetch; nothing here is committed or downloaded):
+Sources under STUDENT_DATA (defaults to the work directory's data subfolder).
+The historical run used local detector data from #64. This script downloads no audio.
 
-  fleurs/*/*/*.wav     FLEURS speech (CC BY 4.0), 16 kHz mono: ar_eg, en_us,
+  synth/data/fleurs/*/*/*.wav     FLEURS speech (CC BY 4.0), 16 kHz mono: ar_eg, en_us,
                        fa_ir, ur_pk, fr_fr, tr_tr
-  fleurs-ar-test/      FLEURS Arabic test split: evaluation only
-  vocalset/*.wav       VocalSet singing (CC BY 4.0), 16 kHz mono
-  fma/*.wav            FMA small (artists' CC licences), 16 kHz mono excerpts
+  synth/data/fleurs-ar-test/      FLEURS Arabic test split: evaluation only
+  synth/data/vocalset/*.wav       VocalSet singing (CC BY 4.0), 16 kHz mono
+  synth/data/fma/*.wav            FMA small (artists' CC licences), 16 kHz mono excerpts
   heldout-music/*.m4a  10 tracks the detector held out: evaluation only
-  audio/<id>.m4a       Thmanyah podcasts (44.1 kHz stereo AAC, used with
-                       Thmanyah's permission), split by programme in
+  audio/<id>.m4a       Optional podcasts (44.1 kHz stereo AAC), split by programme in
                        thm/manifest.json. Only 4 "train" episodes still have
                        audio, so the student also trains on the 35 "calib"
                        ones (the detector's calibration programmes); "dev" (35)
@@ -44,8 +43,8 @@ import numpy as np
 import torch
 
 HERE = Path(__file__).resolve().parent
-DATA = Path(os.environ.get("STUDENT_DATA", Path.home() / "Documents/musicless-detector-data"))
-WORK = Path(os.environ.get("STUDENT_WORK", HERE / ".work"))
+WORK = Path(os.environ.get("STUDENT_WORK", HERE / ".work")).expanduser()
+DATA = Path(os.environ.get("STUDENT_DATA", WORK / "data")).expanduser()
 RATE, SR16 = 44100, 16000
 N = 524288  # one model window (grid.js WINDOW_SAMPLES)
 N16 = int(np.ceil(N * SR16 / RATE)) + 64
@@ -64,6 +63,9 @@ def sources(part):
     speech = split(glob.glob(f"{DATA}/synth/data/fleurs/*/*/*.wav"), part)
     singing = split(glob.glob(f"{DATA}/synth/data/vocalset/*.wav"), part)
     music = split(glob.glob(f"{DATA}/synth/data/fma/*.wav"), part)
+    missing = [name for name, paths in zip(("FLEURS", "VocalSet", "FMA"), (speech, singing, music)) if not paths]
+    if missing:
+        raise ValueError(f"{part} split has no {', '.join(missing)} files under STUDENT_DATA={DATA}")
     return speech, singing, music
 
 
@@ -242,8 +244,8 @@ def podcast(cache, srcs, rng):
     return x + m, m
 
 
-def window(srcs, cache, rng, p_podcast=0.35):
-    """One training window -> (mix, music, overall level), each window drawn
+def window(srcs, cache, rng, p_podcast):
+    """One training window -> (mix, music), each window drawn
     at a random level (the model sees every window at -24 dBFS anyway, up to
     the 30 dB gain limit)."""
     mix, music = podcast(cache, srcs, rng) if cache and rng.random() < p_podcast else synthetic(srcs, rng)
@@ -255,7 +257,7 @@ def window(srcs, cache, rng, p_podcast=0.35):
 class Windows(torch.utils.data.IterableDataset):
     """An endless stream of windows for a torch DataLoader (one RNG per worker)."""
 
-    def __init__(self, part, seed, p_podcast=0.35):
+    def __init__(self, part, seed, p_podcast):
         super().__init__()
         self.part, self.seed, self.p_podcast = part, seed, p_podcast
 
@@ -263,17 +265,26 @@ class Windows(torch.utils.data.IterableDataset):
         info = torch.utils.data.get_worker_info()
         rng = np.random.default_rng([self.seed, info.id if info else 0])
         srcs = sources(self.part)
-        cache = podcast_windows("train" if self.part == "train" else "dev")
+        cache = training_podcasts("train" if self.part == "train" else "dev", self.p_podcast)
         while True:
             yield window(srcs, cache, rng, self.p_podcast)
 
 
-def fixed(part, count, seed):
+def training_podcasts(part, probability):
+    if probability == 0:
+        return []
+    cache = podcast_windows(part)
+    if not cache:
+        raise ValueError(f"No {part} podcast cache under {WORK}; run data.py podcasts or set --p-podcast 0")
+    return cache
+
+
+def fixed(part, count, seed, p_podcast):
     """A fixed, reproducible set of windows (validation)."""
     rng = np.random.default_rng([seed, 7])
     srcs = sources(part)
-    cache = podcast_windows("dev")
-    pairs = [window(srcs, cache, rng) for _ in range(count)]
+    cache = training_podcasts("dev", p_podcast)
+    pairs = [window(srcs, cache, rng, p_podcast) for _ in range(count)]
     return np.stack([p[0] for p in pairs]), np.stack([p[1] for p in pairs])
 
 

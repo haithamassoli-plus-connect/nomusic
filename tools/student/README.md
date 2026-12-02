@@ -3,8 +3,8 @@
 The extension runs two Spleeter U-Nets, vocals (v) and accompaniment (a), and
 combines them into the mask `v / (v + 2a)` (`tools/build_model.py`). This folder
 distils that mask into **one** U-Net with the same input and output, so it
-could replace `extension/model/spleeter-2stems.onnx` at about half the network
-time, memory and download.
+could use the existing inference interface. The measured candidate cuts inference time and
+file size in half and uses about two-thirds of the WASM memory.
 
 This is research only. Nothing here changes the shipped model, `setup.sh`,
 `tools/dependencies.json` or `tests/reference.py`. Weights, data, caches and
@@ -19,10 +19,9 @@ for 95 minutes (18,636 windows) on MPS. It passed the floors of that time (178/1
 voice SDR 14.7 dB, music alone -65.9 dB, parity 143.5 dB) at 0.525x the
 network time, 152 MiB instead of 240 MiB of WASM memory, and an 18.8 MiB file.
 The spike was not tested against #70's quiet-music floor, which came later.
-Its scripts and models were in a `/private/tmp/claude-501/.../scratchpad/distill/`
-folder that no longer exists, so they could not be recovered. This folder
-rebuilds the recipe from the description. Its figures are from this rebuild,
-except where they are attributed to #70.
+This workflow reconstructs the recipe from #70's description. The original
+scratch outputs were unavailable. The results below come from the reconstructed
+workflow except where they are attributed to #70.
 
 ## The model contract
 
@@ -44,9 +43,13 @@ onnxruntime 1.31.0, Node 26.12, ORT Web 1.30.0 (the extension's pinned copy).
 uv venv tools/student/.venv --python 3.12
 VIRTUAL_ENV=tools/student/.venv uv pip install -r tools/student/requirements.txt
 cd tools/student
+export STUDENT_DATA=/path/to/local/corpus
 
+# Optional. Use this stage for candidate-b's measured recipe and only with
+# podcast recordings you are authorized to use.
 .venv/bin/python data.py podcasts --per-episode 24            # cache real podcast windows (2.5 GB)
 .venv/bin/python train.py candidate-b --steps 6000 --lr 3e-5 --ema 0.999 \
+    --p-podcast 0.35 \
     --val-every 1000 --save-every 2000                         # ~65 min on an idle M3
 .venv/bin/python export.py .work/runs/candidate-b/final.pt .work/models/candidate-b.onnx
 
@@ -56,11 +59,22 @@ cd tools/student
 .venv/bin/python evaluate.py masks .work/models/candidate-b.onnx   # Python ORT, CPU, 1 thread
 .venv/bin/python evaluate.py web shipped .work/models/candidate-b.onnx  # ORT Web vs Python ORT
 .venv/bin/python evaluate.py listen shipped .work/models/candidate-b.onnx
+git fetch origin refs/pull/70/head
 ./unit.sh .work/models/candidate-b.onnx              # #70's parity.test.mjs with the candidate
 ALL=1 ./unit.sh .work/models/candidate-b.onnx        # the whole unit suite at #70
+.venv/bin/python evaluate.py inputs --out .work/bench-in.f32
 node bench.mjs time .work/bench-in.f32 shipped .work/models/candidate-b.onnx
+node bench.mjs memory shipped
 node bench.mjs memory .work/models/candidate-b.onnx
 ```
+
+By default, training and validation use the local FLEURS, VocalSet and FMA stems.
+The measured recipe enabled the podcast cache with `--p-podcast 0.35`. With
+podcasts enabled, a missing training or development cache is an error. See
+`data.py` for the corpus layout. Set `STUDENT_WORK` to a new directory for a
+fresh cache. Use `--workers 0` for a single-process smoke run. Runtime input
+generation and parity can run on generated speech and music when there is
+no development podcast cache.
 
 - **Teacher** (`spleeter.py`): both U-Nets in PyTorch, loaded from the shipped
   ONNX file with its fp16-rounded weights. It matches ONNX Runtime to 112 dB on CPU and 110 dB on
@@ -77,9 +91,10 @@ node bench.mjs memory .work/models/candidate-b.onnx
     music under speech counts as much as loud music. #70's spike had the first two.
 - **Optimiser**: AdamW at batch 4, 200 warm-up steps, then cosine decay. Candidate b keeps an
   exponential moving average of the weights (0.999) and exports that.
-- **Data** (`data.py`; local copies built by pr/64's `tools/detector.py fetch`;
-  nothing is downloaded here). 35% of windows are real podcast windows, as they
-  are or with FMA music 5 to 35 dB under them. The rest are synthetic 16 kHz
+- **Data** (`data.py`; the measured runs reused local copies from #64, plus
+  separately available podcast recordings). In the measured run, 35% of
+  windows come from podcasts, as recorded or with FMA music 5 to 35 dB under
+  them. The rest are synthetic 16 kHz
   stems upsampled to 44.1 kHz:
   - speech over music (50%), weighted to quiet music: 60% at -35 to -10 dB;
   - singing over music (15%);
@@ -97,7 +112,7 @@ node bench.mjs memory .work/models/candidate-b.onnx
 | VocalSet (16 kHz) | train and validation by the same hash | CC BY 4.0 |
 | FMA small (16 kHz mono excerpts) | train and validation by the same hash | each artist's CC licence |
 | 10 held-out music tracks (`heldout-music/`, 44.1 kHz) | evaluation only | the detector's held-out set, local only |
-| Thmanyah podcasts (44.1 kHz stereo AAC) | 39 "train" + "calib" episodes (936 cached windows) to train, 35 "dev" episodes to evaluate, "test" unused | used with Thmanyah's permission, local only |
+| Thmanyah podcasts (44.1 kHz stereo AAC) | 39 "train" + "calib" episodes (936 cached windows) to train, 35 "dev" episodes to evaluate, "test" unused | locally available for the research run. Permission to distribute derived weights is unverified |
 
 Only 4 of the manifest's 339 "train" episodes still have audio on this machine,
 so the detector's 35 calibration episodes are used for training. They are other
@@ -116,7 +131,7 @@ is `3dc5eaf7…`, the current `spleeter-2stems.onnx`.
 | candidate-a | `52d2679e…` | 10,000 steps, lr 1e-4, no EMA, 40,000 windows, 119 min (load average up to 300 from other jobs) |
 | **candidate-b** | `02179cd8…` | 6,000 steps, lr 3e-5, EMA 0.999, 24,000 windows, 65 min |
 
-candidate-a: `train.py candidate-a --steps 10000 --val-every 1000 --save-every 2000`;
+candidate-a used `train.py candidate-a --steps 10000 --p-podcast 0.35 --val-every 1000 --save-every 2000`;
 candidate-b: the recipe above. Every run's arguments are in `.work/runs/<run>/args.json`.
 
 ### #70's floors (`tests/unit/parity.test.mjs` at pr/70, e61c7a5)
@@ -201,7 +216,40 @@ The WebAssembly memory is the runtime's own `WebAssembly.Memory`. #70 and
 docs/how-it-works.md give 240 MiB for the shipped model, measured another way.
 Compare the two columns here, not with the docs.
 
-## What this does not show, and gaps
+### Recorded speech with known ambience and music
+
+The first window of an Arabic and an English clip from the
+[FLEURS test split](https://huggingface.co/datasets/google/fleurs) was mixed
+with generated ambience at −22 dB relative to speech, both on its own and
+under music at −20 and −30 dB. Across the four mixes containing music,
+candidate-b left 0.43–0.79 dB more music while speech was active. Across all
+six cases it preserved ambience energy within 0.7 dB of the shipped model,
+but the combined speech-and-ambience SDR fell by up to 2.06 dB. This is a
+two-clip check using known stems. The broader held-out evaluation above
+covers a more varied set.
+
+```sh
+.venv/bin/python evaluate.py ambience shipped .work/models/candidate-b.onnx \
+    --speech arabic.m4a english.m4a
+```
+
+### Paired Chrome playback (#77)
+
+A single Mac ran the same Chrome package twice per arm and scenario, with
+#67 and #68 applied in both arms. Only the model file differed. Both models
+completed all four attempts on the first try. These are medians in milliseconds
+from two pairs per scenario, on local synthetic media.
+
+| Scenario | First processed audio, shipped → candidate | After seek to 42 s | Total time held |
+| --- | ---: | ---: | ---: |
+| VP9/Opus, 1× | 943 → 627 | 715 → 440 | 1,488 → 947 |
+| MP4/AAC, 2× | 964 → 609 | 800 → 447 | 1,660 → 875 |
+
+The experiment used an unpacked scratch copy. The package command and
+the shipped model pin are unchanged. Using the [paired benchmark](https://github.com/ieasybooks/musicless/pull/77),
+pass the original package and a separate copy with the candidate model named `model/spleeter-2stems.onnx` inside it.
+
+## Evidence gaps
 
 - **The candidate was chosen with the floors in view.** Candidate-a, the
   pre-declared recipe, failed #70's floor. Candidate-b, with a lower learning
@@ -209,8 +257,9 @@ Compare the two columns here, not with the docs.
   not independent evidence. The held-out stems and podcasts were not used to
   choose. Its music-alone floor margin is 0.5 dB (the shipped model has 6.4 dB),
   and its voice SDR margin is 0.7 dB (the shipped model has 1.1 dB).
-- There was no PESQ, no listening, and no browser or extension run. `evaluate.py listen` wrote
-  12 clips (input, shipped, candidate-b) to `.work/listening/` for listening.
+- Human listening and PESQ are still pending. `evaluate.py listen` exports the input,
+  shipped and candidate audio for comparison. The Chrome runs above cover
+  playback, and the held-out stems cover offline separation quality.
 - The speech, singing and FMA training data are 16 kHz. Only the 39 podcast
   episodes cover 8 to 11 kHz. There is still no full-band clean speech
   (VCTK or EARS, as #70 suggested).
@@ -226,15 +275,14 @@ Compare the two columns here, not with the docs.
 
 ## Next run
 
-1. Listen to `.work/listening/` and A/B candidate-b in the browser. The parent
-   owns the paired benchmark. The candidate sits untracked at
-   `extension/model/spleeter-student-candidate-b.onnx`.
-2. Before any adoption, freeze the recipe (candidate-b's) and retrain it with a
-   new seed. Score it once on the floors, the held-out stems, and new held-out
-   material: the Thmanyah "test" programmes and docs/how-it-works.md's 42 CC
-   tracks with PESQ.
+1. Listen to the generated comparisons. Keep this as a research candidate
+   while the measured music-retention gap and the thin margins remain.
+2. Freeze the recipe and retrain it with a new seed. Use the existing floors
+   alongside fresh held-out material, including the 42 CC tracks described in
+   [the project documentation](../../docs/how-it-works.md). Evaluate both the
+   music left under speech and the sound that should stay.
 3. To close the 0.15 to 0.8 dB of music left under real speech:
-   - add full-band clean speech (VCTK or EARS);
+   - add licensed full-band clean speech, such as VCTK;
    - try more steps at lr 3e-5 with the EMA. candidate-a's longer run was
      better on real stems but drifted on the synthetic voice;
    - try an L2 pull towards the starting weights.

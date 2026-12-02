@@ -3,7 +3,7 @@
 # with a candidate model in place of the shipped one, in a scratch git worktree,
 # so this checkout's extension/model is never touched.
 #
-#   tools/student/unit.sh MODEL.onnx [REF]    # REF: the tests to run, default pr/70 (#70's quiet-music floor)
+#   tools/student/unit.sh MODEL.onnx [REF]    # defaults to the measured #70 revision
 #   ALL=1 tools/student/unit.sh MODEL.onnx    # the whole unit suite, not only parity.test.mjs
 #
 # Needs this checkout set up (setup.sh --dev: extension/vendor, tests/.venv,
@@ -11,7 +11,11 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 MODEL=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
-REF=${2:-pr/70}
+REF=${2:-e61c7a5cb4918d1c0cff74aaf0cff17eddfd3990}
+if ! git -C "$ROOT" rev-parse --verify --quiet "$REF^{commit}" >/dev/null; then
+  echo "Missing test revision $REF. Fetch refs/pull/70/head from upstream, or pass a local test revision." >&2
+  exit 2
+fi
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/student-unit.XXXXXX")
 trap 'git -C "$ROOT" worktree remove --force "$WORK" >/dev/null 2>&1 || true; rm -rf "$WORK"' EXIT
 git -C "$ROOT" worktree add --detach "$WORK" "$REF" >/dev/null

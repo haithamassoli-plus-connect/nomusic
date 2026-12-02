@@ -10,6 +10,8 @@ separation, see tests/unit/parity.test.mjs).
   python evaluate.py masks MODEL...      # mask agreement with the shipped model and timing (Python ORT)
   python evaluate.py web MODEL...        # each model's masks on ORT Web (bench.mjs) against Python ORT
   python evaluate.py listen MODEL...     # WAVs to compare by ear in WORK/listening (--out DIR)
+  python evaluate.py inputs --out PATH   # runtime inputs for bench.mjs
+  python evaluate.py ambience MODEL... --speech FILE [FILE...]  # recorded speech with known generated stems
 
 MODEL "shipped" is extension/model/spleeter-2stems.onnx. Results print as JSON
 lines; --out appends them to a file.
@@ -199,7 +201,7 @@ def podcasts(name, sess, teacher, limit):
     import data
 
     agree, level = [], []
-    for arr in data.podcast_windows("dev"):
+    for arr in data.training_podcasts("dev", 1):
         for w in arr[:limit]:
             x = w[:, :STRIDE].astype(np.float64) / 32767
             (y,) = separate(sess, x)
@@ -212,15 +214,21 @@ def podcasts(name, sess, teacher, limit):
 
 
 def model_inputs(count=4, seed=3):
-    """The model's input for a few held-out real podcast windows."""
+    """Production-shaped tensors from cached podcasts or a generated fixture."""
     import data
+    import synth
 
     rng = np.random.default_rng(seed)
     cache = data.podcast_windows("dev")
     xs = []
     for _ in range(count):
-        arr = cache[rng.integers(len(cache))]
-        w = arr[rng.integers(len(arr))][:, :WINDOW].astype(np.float64) / 32767
+        if cache:
+            arr = cache[rng.integers(len(cache))]
+            w = arr[rng.integers(len(arr))][:, :WINDOW].astype(np.float64) / 32767
+        else:
+            voice = synth.voice(12)[:WINDOW]
+            music = synth.music(12)[:WINDOW].T
+            w = voice + music * rng.uniform(0.03, 0.2)
         spec = R.stft(w)
         gain = np.clip(R.INPUT_RMS / (np.sqrt((w**2).mean()) + 1e-9), 1 / R.MAX_INPUT_GAIN, R.MAX_INPUT_GAIN)
         xs.append((np.abs(spec[:, None, : R.FRAMES]) * gain).astype(np.float32))
@@ -281,9 +289,10 @@ def listen(models, out, count=6):
     rng = np.random.default_rng(11)
     cache = data.podcast_windows("dev")
     clips = [v + m * np.sqrt(energy(v) / energy(m)) * 0.1 for v, m in heldout_set()[:count]]
-    for i in range(count):
-        arr = cache[rng.integers(len(cache))]
-        clips.append(arr[rng.integers(len(arr))][:, :STRIDE].astype(np.float64) / 32767)
+    if cache:
+        for i in range(count):
+            arr = cache[rng.integers(len(cache))]
+            clips.append(arr[rng.integers(len(arr))][:, :STRIDE].astype(np.float64) / 32767)
     sessions = {name: session(name) for name in models}
     for i, x in enumerate(clips):
         tag = f"{'stems' if i < count else 'podcast'}{i % count:02d}"
@@ -294,13 +303,66 @@ def listen(models, out, count=6):
     print(f"wrote {len(clips)} clips to {out}")
 
 
+def ambience(models, speech_files):
+    """Voice and generated ambience are the reference, with a known music stem in the mixture."""
+    from scipy.signal import butter, sosfilt
+    from synth import music
+
+    rate = 44100
+    t = np.arange(STRIDE) / rate
+    bed = music(12)[:STRIDE].T
+    rng = np.random.default_rng(42)
+    band = butter(2, [110, 3300], fs=rate, btype="bandpass", output="sos")
+    air = sosfilt(band, rng.standard_normal((2, STRIDE)))
+    texture = air * (0.35 + 0.15 * np.sin(2 * np.pi * t * 0.43))
+    for start in (1.35, 6.58, 10.4):
+        elapsed = np.maximum(0, t - start)
+        texture += air * (t >= start) * (1 - np.exp(-elapsed * 80)) * np.exp(-elapsed * 9)
+
+    sessions = {model: session(model) for model in models}
+    for path in speech_files:
+        raw = subprocess.check_output([
+            "ffmpeg", "-v", "error", "-i", str(path), "-t", "12", "-ar", str(rate),
+            "-ac", "2", "-f", "f32le", "-",
+        ])
+        voice = np.frombuffer(raw, "<f4").reshape(-1, 2)[:STRIDE].astype(np.float64).T
+        voice_energy = energy(voice)
+        if voice.shape[1] != STRIDE or voice_energy < 1e-10:
+            raise ValueError(f"{path} needs at least one complete window of audible speech")
+        voice *= 0.05 / np.sqrt(voice_energy / voice.size)
+        voice_energy = energy(voice)
+        noise = texture * np.sqrt(voice_energy / energy(texture)) * 10 ** (-22 / 20)
+        ideal = voice + noise
+        for level in (None, -20, -30):
+            stem = np.zeros_like(bed) if level is None else bed * np.sqrt(voice_energy / energy(bed)) * 10 ** (level / 20)
+            for model, sess in sessions.items():
+                output, kept_noise, kept_music = separate(sess, ideal + stem, noise, stem)
+                yield {
+                    "speech": path.name, "music_db_under_voice": level, "model": model,
+                    "speech_and_ambience_sdr_db": db(energy(ideal) / max(energy(output, ideal), 1e-30)),
+                    "ambience_kept_db": db(energy(kept_noise) / energy(noise)),
+                    "music_kept_during_speech_db": None if level is None else kept_under_speech(kept_music, stem, voice),
+                }
+
+
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("what", choices=["floors", "heldout", "podcasts", "masks", "web", "listen"])
-    p.add_argument("models", nargs="+")
+    p.add_argument("what", choices=["floors", "heldout", "podcasts", "masks", "web", "listen", "inputs", "ambience"])
+    p.add_argument("models", nargs="*")
     p.add_argument("--out")
+    p.add_argument("--speech", type=Path, nargs="+", help="local recordings for the ambience comparison")
     p.add_argument("--per-episode", type=int, default=2, help="podcast windows per dev episode")
     args = p.parse_args()
+    if args.what == "inputs":
+        if not args.out or args.models:
+            p.error("inputs requires --out PATH and takes no models")
+        path = Path(args.out)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        np.asarray(model_inputs(), dtype="<f4").tofile(path)
+        print(f"wrote runtime inputs to {path}")
+        return
+    if not args.models:
+        p.error(f"{args.what} requires at least one model")
 
     def emit(r):
         line = json.dumps({k: round(v, 3) if isinstance(v, float) else v for k, v in r.items()})
@@ -309,6 +371,12 @@ def main():
             with open(args.out, "a") as f:
                 f.write(line + "\n")
 
+    if args.what == "ambience":
+        if not args.speech:
+            p.error("ambience requires --speech FILE [FILE...]")
+        for r in ambience(args.models, args.speech):
+            emit(r)
+        return
     if args.what == "listen":
         return listen(args.models, Path(args.out or HERE / ".work/listening"))
     if args.what == "web":

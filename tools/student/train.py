@@ -9,7 +9,7 @@ on the mask, plus L1 weighted by the mix's magnitude, plus L1 weighted by the
 known music's magnitude (normalised per window, so quiet music under speech
 counts as much as loud music).
 
-  python train.py RUN --steps 6000 --lr 3e-5 --ema 0.999   # candidate-b (README.md)
+  python train.py RUN --steps 6000 --lr 3e-5 --ema 0.999 --p-podcast 0.35
 
 Writes WORK/runs/RUN/{args.json,log.jsonl,last.pt,step-*.pt}; resumes from
 last.pt.
@@ -76,6 +76,7 @@ def agreement(student, target, mix_mag):
 
 @torch.no_grad()
 def validate(net, teacher, front, val, dev, batch=4):
+    training_modes = [(layer, layer.training) for layer in net.modules()]
     net.eval()
     out = {"loss": [], "agreement_db": [], "music_kept_delta_db": []}
     mixes, musics = val
@@ -90,8 +91,8 @@ def validate(net, teacher, front, val, dev, batch=4):
         kept = lambda m: 10 * torch.log10((m * music_mag).square().sum((1, 2, 3)).clamp_min(1e-30))
         delta = (kept(s) - kept(t))[has > 0]
         out["music_kept_delta_db"] += delta.tolist()
-    net.train()
-    net.freeze_batchnorm()
+    for layer, was_training in training_modes:
+        layer.training = was_training
     return {"val_loss": float(np.mean(out["loss"])), "val_agreement_db": float(np.median(out["agreement_db"])),
             "val_music_kept_delta_db": float(np.median(out["music_kept_delta_db"]))}
 
@@ -105,7 +106,7 @@ def main():
     parser.add_argument("--warmup", type=int, default=200)
     parser.add_argument("--mask-weight", type=float, default=1.0, help="unweighted mask L1")
     parser.add_argument("--music-weight", type=float, default=1.0)
-    parser.add_argument("--p-podcast", type=float, default=0.35)
+    parser.add_argument("--p-podcast", type=float, default=0.0, help="fraction from the optional local podcast cache")
     parser.add_argument("--width", type=float, default=1.0, help="1 starts from the vocals U-Net; else from scratch")
     parser.add_argument("--workers", type=int, default=5)
     parser.add_argument("--ema", type=float, default=0.0, help="decay of an exponential moving average of the weights, saved as ema (0: off)")
@@ -115,6 +116,8 @@ def main():
     parser.add_argument("--val-every", type=int, default=1000)
     parser.add_argument("--save-every", type=int, default=2000)
     args = parser.parse_args()
+    if not 0 <= args.p_podcast <= 1 or args.workers < 0:
+        parser.error("--p-podcast must be between 0 and 1 and --workers must be nonnegative")
 
     out = data.WORK / "runs" / args.run
     out.mkdir(parents=True, exist_ok=True)
@@ -146,10 +149,10 @@ def main():
         print(f"resumed at step {step}", flush=True)
 
     front = Frontend(dev)
-    val = data.fixed("val", args.val_windows, seed=1234)
+    val = data.fixed("val", args.val_windows, seed=1234, p_podcast=args.p_podcast)
+    worker_options = {"persistent_workers": True, "prefetch_factor": 4} if args.workers else {}
     loader = torch.utils.data.DataLoader(data.Windows("train", args.seed * 1000 + step, args.p_podcast),
-                                         batch_size=args.batch, num_workers=args.workers, persistent_workers=True,
-                                         prefetch_factor=4)
+                                         batch_size=args.batch, num_workers=args.workers, **worker_options)
     log = open(out / "log.jsonl", "a")
 
     def record(entry):
