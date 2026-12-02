@@ -75,7 +75,8 @@ in YouTube's privacy-enhanced player. The link below opens the video on YouTube.
   compressed output.
 - If the website output retains less than −12 dB of a window's input energy,
   the worker tries the extension's Spleeter and uses its output if it retains
-  more than −18 dB. The thresholds use overall level as a heuristic. A loud
+  more energy than the website output and stays above −18 dB. The thresholds
+  use overall level as a heuristic. A loud
   instrumental window can also trigger the fallback, and Spleeter can leave
   instruments audible. The 37.5 MiB model is fetched on demand from the same
   R2 bucket as `spleeter-2stems-<sha256>.onnx`. The build checks the pin against
