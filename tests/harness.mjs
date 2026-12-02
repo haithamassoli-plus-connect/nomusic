@@ -35,12 +35,11 @@ mkdirSync(WORK, { recursive: true });
 // state and recordings, the recorder is bundled in, and the capture's state
 // is readable from the page. `diagnostics: false` leaves them out, as in the release.
 // Each launch gets its own copy, so parallel runs never see each other's edits.
-function testExtension({ diagnostics = true } = {}) {
-  const dir = mkdtempSync(join(WORK, "extension-under-test-"));
-  cpSync(EXTENSION, dir, { recursive: true, dereference: true }); // worktrees may link the built model and runtime
+function prepareTestExtension(dir, source, { diagnostics, benchmark }) {
+  cpSync(source, dir, { recursive: true, dereference: true }); // worktrees may link the built model and runtime
   const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
   if (diagnostics) {
-    instrumentExtension(dir);
+    instrumentExtension(dir, { benchmark });
     manifest.musicless_test = true;
     buildContent(dir);
   }
@@ -50,7 +49,6 @@ function testExtension({ diagnostics = true } = {}) {
   }
   const forBrowser = FIREFOX && !manifest.browser_specific_settings ? firefoxManifest(manifest) : manifest;
   writeFileSync(join(dir, "manifest.json"), JSON.stringify(forBrowser, null, 2));
-  return dir;
 }
 
 // The address of one of the extension's own pages.
@@ -59,45 +57,57 @@ export const extensionUrl = (extensionId, path) => `${FIREFOX ? "moz-extension" 
 // `autoplay: false` keeps the browser's real autoplay policy (sound needs a user gesture).
 // The user has turned Musicless on (`consented`) unless a test says otherwise.
 // `lang` is the browser's language, which picks Musicless's catalog.
-export async function launch({ headless = true, autoStart = true, autoplay = true, consented = true, diagnostics = true, lang = "en-US" } = {}) {
+export async function launch({
+  headless = true, autoStart = true, autoplay = true, consented = true, diagnostics = true, lang = "en-US",
+  extensionPath = EXTENSION, benchmark = false,
+} = {}) {
   const profile = mkdtempSync(join(WORK, "profile-"));
-  const browser = FIREFOX ? await launchFirefox({ headless, autoplay, lang, profile }) : await puppeteer.launch({
-    executablePath: chromePath(),
-    headless,
-    pipe: true,
-    enableExtensions: true,
-    userDataDir: profile,
-    args: [
-      "--mute-audio", // the graph still runs; nothing comes out of the speakers
-      `--autoplay-policy=${autoplay ? "no-user-gesture-required" : "document-user-activation-required"}`,
-      "--no-first-run",
-      "--disable-features=Translate,MediaEngagementBypassAutoplayPolicies",
-      "--window-size=1280,900",
-      `--lang=${lang}`,
-      // Portable browser copies (and CI containers) cannot set up the sandbox.
-      ...(process.env.MUSICLESS_NO_SANDBOX === "1" ? ["--no-sandbox"] : []),
-    ],
-    defaultViewport: { width: 1280, height: 900 },
-  });
-  const extension = testExtension({ diagnostics });
-  const installed = await browser.installExtension(extension);
-  const extensionId = FIREFOX ? FIREFOX_UUID : installed;
+  let extension, browser;
   // Remove the throwaway profile and extension copy once the browser has exited,
   // or when this script exits first (the browser is stopped then).
   const cleanup = () => {
-    try { browser.process()?.kill("SIGKILL"); } catch { /* already gone */ }
+    process.removeListener("exit", cleanup);
+    try { browser?.process()?.kill("SIGKILL"); } catch { /* already gone */ }
     rmSync(profile, { recursive: true, force: true });
-    rmSync(extension, { recursive: true, force: true });
+    if (extension) rmSync(extension, { recursive: true, force: true });
   };
-  browser.process()?.once("exit", cleanup);
   process.once("exit", cleanup);
-  // The welcome page opens on install; tests do not need it. Close it once it
-  // has loaded: in Edge, closing it mid-load can leave the extension's later
-  // pages without their messages (they show the catalog keys).
-  const welcome = await waitForExtensionPage(browser, extensionUrl(extensionId, "welcome.html"));
-  await welcome.close();
-  await setSettings(browser, extensionId, { autoStart, consented });
-  return { browser, extensionId, extensionDir: extension };
+  try {
+    extension = mkdtempSync(join(WORK, "extension-under-test-"));
+    prepareTestExtension(extension, extensionPath, { diagnostics, benchmark });
+    browser = FIREFOX ? await launchFirefox({ headless, autoplay, lang, profile }) : await puppeteer.launch({
+      executablePath: chromePath(),
+      headless,
+      pipe: true,
+      enableExtensions: true,
+      userDataDir: profile,
+      args: [
+        "--mute-audio", // the graph still runs; nothing comes out of the speakers
+        `--autoplay-policy=${autoplay ? "no-user-gesture-required" : "document-user-activation-required"}`,
+        "--no-first-run",
+        "--disable-features=Translate,MediaEngagementBypassAutoplayPolicies",
+        "--window-size=1280,900",
+        `--lang=${lang}`,
+        // Portable browser copies (and CI containers) cannot set up the sandbox.
+        ...(process.env.MUSICLESS_NO_SANDBOX === "1" ? ["--no-sandbox"] : []),
+      ],
+      defaultViewport: { width: 1280, height: 900 },
+    });
+    browser.process()?.once("exit", cleanup);
+    const installed = await browser.installExtension(extension);
+    const extensionId = FIREFOX ? FIREFOX_UUID : installed;
+    // The welcome page opens on install; tests do not need it. Close it once it
+    // has loaded: in Edge, closing it mid-load can leave the extension's later
+    // pages without their messages (they show the catalog keys).
+    const welcome = await waitForExtensionPage(browser, extensionUrl(extensionId, "welcome.html"));
+    await welcome.close();
+    await setSettings(browser, extensionId, { autoStart, consented });
+    return { browser, extensionId, extensionDir: extension };
+  } catch (error) {
+    await browser?.close().catch(() => {});
+    cleanup();
+    throw error;
+  }
 }
 
 // How far Musicless's sound may be from the video's own sound in the browser
@@ -369,8 +379,8 @@ export async function waitFor(frame, predicate, { timeout = 60000, label = "cond
 
 // A real click on the visible Musicless button. A covering site dialog is a
 // test failure: synthetic clicks cannot operate the trusted-only controls.
-export async function clickButton(frame) {
-  await frame.waitForSelector(".musicless-btn", { visible: true, timeout: 30000 });
+export async function clickButton(frame, { timeout = 30000 } = {}) {
+  await frame.waitForSelector(".musicless-btn", { visible: true, timeout });
   const button = await frame.evaluateHandle(() =>
     [...document.querySelectorAll(".musicless-btn")].find((b) => b.style.display !== "none"));
   const before = await button.evaluate((el) => el.dataset.musiclessStatus);

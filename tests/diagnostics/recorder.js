@@ -8,7 +8,7 @@
 const modules = new WeakMap(); // AudioContext -> the tap module loading into it
 
 export class Recorder {
-  constructor(ctx, original, output, video) {
+  constructor(ctx, original, output, video, onOutput) {
     this.rate = ctx.sampleRate;
     this.ctx = ctx;
     this.video = video;
@@ -21,9 +21,13 @@ export class Recorder {
       const sink = ctx.createGain();
       sink.gain.value = 0;
       sink.connect(ctx.destination);
-      for (const [name, node] of [["original", original], ["output", output]]) {
+      const tracks = onOutput ? [["output", output]] : [["original", original], ["output", output]];
+      for (const [name, node] of tracks) {
         const tap = new AudioWorkletNode(ctx, "musicless-recorder-tap");
-        tap.port.onmessage = ({ data }) => this.add(name, data.time, data.data);
+        tap.port.onmessage = ({ data }) => {
+          if (onOutput) onOutput(ctx, data.time, data.data);
+          else this.add(name, data.time, data.data);
+        };
         node.connect(tap);
         tap.connect(sink);
       }

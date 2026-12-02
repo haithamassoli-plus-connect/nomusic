@@ -10,16 +10,25 @@ const CAPTURE_DEBUG = `window.__musiclessCaptureDebug = () => [...streams].map((
 
 // The test copy's requests for state and recordings (main.js). The recorder
 // taps each routed session's audio; the release has neither.
-const MAIN_DEBUG = `
+const mainDebug = (benchmark) => `
 // (test copy) state, sessions and recordings on request
+${benchmark ? 'import { observeBenchmark, benchmarkRequest } from "./benchmark-observer.js";' : ""}
 const startSourceForTests = Session.prototype.startSource;
 Session.prototype.startSource = function () {
+  ${benchmark ? "const observation = observeBenchmark(this);" : ""}
   startSourceForTests.call(this);
   if (!this.graph || this.recorder) return;
   import("./recorder.js").then(({ Recorder }) => {
-    if (!this.recorder && !this.disposed) this.recorder = new Recorder(this.graph.ctx, this.graph.element, this.graph.output, this.video);
+    if (!this.recorder && !this.disposed) this.recorder = new Recorder(this.graph.ctx, this.graph.element, this.graph.output, this.video${benchmark ? ", observation.onOutput" : ""});
   });
 };
+${benchmark ? `
+const addChunkForTests = Session.prototype.addChunk;
+if (addChunkForTests) Session.prototype.addChunk = function (message) {
+  observeBenchmark(this).recordWindow(message);
+  return addChunkForTests.call(this, message);
+};
+` : ""}
 window.addEventListener("message", (event) => {
   if (event.source !== window || event.data?.musicless !== "debug") return;
   const sessions = [...controllers.values()].map((controller) => controller.session);
@@ -28,6 +37,7 @@ window.addEventListener("message", (event) => {
   if (event.data.type === "dump") reply = session?.recorder?.dump(event.data.seconds ?? 20) ?? null;
   else if (event.data.type === "state") reply = session ? session.snapshot() : null;
   else if (event.data.type === "sessions") reply = sessions.map((s) => s.snapshot());
+  ${benchmark ? 'else if (event.data.type === "benchmark") reply = benchmarkRequest(session, event.data);' : ""}
   window.postMessage({ musicless: "debug-reply", id: event.data.id, reply }, "*");
 });
 `;
@@ -71,8 +81,10 @@ self.onconnect = (event) => {
 };
 `;
 
-export function instrumentExtension(dir) {
-  for (const file of ["recorder.js", "recorder-tap.js"]) cpSync(new URL(`./${file}`, import.meta.url), join(dir, file));
+export function instrumentExtension(dir, { benchmark = false } = {}) {
+  const files = ["recorder.js", "recorder-tap.js"];
+  if (benchmark) files.push("benchmark-observer.js");
+  for (const file of files) cpSync(new URL(`./${file}`, import.meta.url), join(dir, file));
   const model = readFileSync(join(dir, "model-worker.js"), "utf8");
   if (!/^self\.onconnect = \(event\) => \{$/m.test(model)) throw new Error("model-worker.js no longer sets `self.onconnect`: update the harness");
   writeFileSync(join(dir, "model-worker.js"), model + MODEL_DEBUG);
@@ -91,5 +103,5 @@ export function instrumentExtension(dir) {
   if (!/^import \{[^}]*\bSession\b[^}]*\} from "\.\/session\.js";$/m.test(main) || !main.includes("const controllers = new Map();")) {
     throw new Error("main.js no longer imports Session or declares `const controllers = new Map();`: update the harness");
   }
-  writeFileSync(join(dir, "main.js"), main + MAIN_DEBUG);
+  writeFileSync(join(dir, "main.js"), main + mainDebug(benchmark));
 }
