@@ -126,7 +126,6 @@ const VARIANTS = process.env.VARIANTS?.split(",") ??
   (!h264 ? ["webm-vp9"] : QUICK ? ["webm-opus"] : ["webm-opus", "mp4-aac"]);
 console.log(`browser ${await browser.version()}, H.264 ${h264 ? "yes" : "no"}, media ${SET}, pages ${VARIANTS.join(", ")}`);
 
-let memoryOneTab = null;
 for (const variant of VARIANTS) {
   const tag = `${SET}/${variant}`;
   source = audioFile(variant);
@@ -137,7 +136,6 @@ for (const variant of VARIANTS) {
     const first = await frameState(page);
     const { ms, state } = await timeUntilOn(page, "first audio");
     const a = await listen(page, `${variant}-start`, 25);
-    memoryOneTab ??= memoryOfBrowser(browser);
     const timing = state.timings[0];
     report.record(`${tag} starts automatically, original never heard`,
       first.originalGain === 0 && state.status === "on" && state.buttonState === "active" && good(a), {
@@ -769,7 +767,8 @@ await step("two tabs share one model", async () => {
   source = audioFile(BASE);
   const first = await open(BASE);
   await play(first);
-  await timeUntilOn(first, "first tab");
+  await settled(first, "first tab with the next chunk ready");
+  const memoryOneTab = memoryOfBrowser(browser);
   const second = await open(BASE);
   await seek(second, 60);
   await play(second);
@@ -784,7 +783,7 @@ await step("two tabs share one model", async () => {
   const [model1, model2] = [await modelOf(first), await modelOf(second)];
   const shared = !!model1 && model1.id === model2?.id && model1.clients >= 2;
   report.record("two tabs share one model", shared && state.model && good(a1) && good(a2) &&
-    (!memoryOneTab || memory.extension_mb - memoryOneTab.extension_mb < 250), {
+    memory.extension_mb - memoryOneTab.extension_mb < 250, {
     model_shared: shared, model_clients: model1?.clients ?? null, second_tab_audio_ms: ms, memory_one_tab: memoryOneTab, memory_two_tabs: memory,
     tab1_media_env_corr: a1.media_env_corr, tab2_media_env_corr: a2.media_env_corr,
   });
