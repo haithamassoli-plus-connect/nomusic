@@ -242,6 +242,7 @@ function switchMode(mode, focus = false) {
   $('#youtube-panel').hidden = mode !== 'youtube';
   for (const el of document.querySelectorAll('[data-youtube-section], [data-youtube-questions]')) el.hidden = mode !== 'youtube';
   document.querySelector('[data-files-questions]').hidden = mode !== 'files';
+  if (mode === 'files') document.querySelector('.film iframe')?.remove();
   if (mode !== 'files') audio.pause();
   if (mode === 'files' && supported === null && !worker) startWorker();
   for (const link of document.querySelectorAll('.language-options a')) link.hash = mode === 'files' ? 'files' : '';
@@ -257,9 +258,19 @@ for (const tab of tabs) {
   });
 }
 document.querySelector('a[href="#how"]').addEventListener('click', () => switchMode('youtube'));
-window.addEventListener('hashchange', () => { if (['#files', '#youtube', '#how', '#film'].includes(location.hash)) switchMode(location.hash === '#files' ? 'files' : 'youtube'); });
+function followModeHash() {
+  switchMode(location.hash === '#files' ? 'files' : 'youtube');
+  if (location.hash === '#android-setup') {
+    const guide = $('#android-setup').closest('details');
+    guide.open = true;
+    guide.scrollIntoView();
+  }
+}
+window.addEventListener('hashchange', () => {
+  if (['#files', '#youtube', '#how', '#film', '#android-setup'].includes(location.hash)) followModeHash();
+});
 window.addEventListener('beforeunload', event => { if (busy()) { event.preventDefault(); event.returnValue = ''; } });
 window.addEventListener('pagehide', () => { stopWorker(); releaseAudio(); });
 window.addEventListener('pageshow', event => { if (event.persisted) reset(); });
 render();
-switchMode(location.hash === '#files' ? 'files' : 'youtube');
+followModeHash();

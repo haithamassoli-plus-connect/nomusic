@@ -51,6 +51,7 @@ jobs:
         # The tests run the Chrome zip, as in the Release workflow.
         run: |
           ./scripts/package.sh
+          ./scripts/package-safari.sh
           version=$(python3 -c 'import json; print(json.load(open("extension/manifest.json"))["version"])')
           unzip -q "dist/musicless-$version.zip" -d "$RUNNER_TEMP/musicless"
       - name: Check native AAC and Opus decoding in Firefox

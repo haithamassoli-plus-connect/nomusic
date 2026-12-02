@@ -1,19 +1,29 @@
-const ua = navigator.userAgent;
-const browser = /(Firefox|Chrome|Chromium)\/(\d+)/.exec(ua);
-const mobile = navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
-// iPads and Android tablets can identify as desktop Macs or Linux PCs, even with a mouse.
-const possibleTablet = navigator.maxTouchPoints > 0 && /Macintosh|Linux/.test(ua);
-
-// The store buttons and the film are on the landing only, not the text pages.
-if (browser && !mobile && !possibleTablet) {
-  const store = browser[1] === 'Firefox' ? 'firefox' : 'chrome';
-  const link = document.querySelector(`[data-store="${store}"]`);
-  if (link && Number(browser[2]) >= Number(link.dataset.minVersion)) {
-    link.querySelector('span').textContent = link.dataset.installLabel;
-    link.classList.add('preferred');
-    link.parentElement.prepend(link);
+function updateStoreButtons(stores) {
+  const ua = navigator.userAgent;
+  const hints = navigator.userAgentData;
+  const android = hints?.platform === 'Android' || /\bAndroid\b/i.test(ua);
+  const firefox = stores.querySelector('[data-store="firefox"]');
+  const chrome = stores.querySelector('[data-store="chrome"]');
+  if (android) {
+    stores.prepend(firefox);
+  } else {
+    // iPads and Android tablets can identify as desktop Macs or Linux PCs, even with a mouse.
+    const possibleTablet = navigator.maxTouchPoints > 0 && /Macintosh|Linux/.test(ua);
+    if (possibleTablet || hints?.mobile || /iPhone|iPad|iPod|Mobile/i.test(ua)) return;
   }
+
+  const browser = /\b(Firefox|Chrome|Chromium)\/(\d+)/.exec(ua);
+  if (!browser) return;
+  const link = browser[1] === 'Firefox' ? firefox : chrome;
+  if (Number(browser[2]) < Number(link.dataset.minVersion)) return;
+  if (android && /; wv\)/i.test(ua)) return;
+  link.querySelector('span').textContent = link.dataset.installLabel;
+  link.classList.add('preferred');
+  stores.prepend(link);
 }
+
+const stores = document.querySelector('.stores');
+if (stores) updateStoreButtons(stores);
 
 const language = document.querySelector('.language');
 document.addEventListener('click', event => {
@@ -30,16 +40,24 @@ language.addEventListener('keydown', event => {
   }
 });
 
-const film = document.querySelector('.film-play');
-film?.addEventListener('click', event => {
+function playVideo(event) {
   if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
+  document.querySelector('.film iframe')?.remove();
+  const link = event.currentTarget;
   const player = document.createElement('iframe');
-  player.title = document.getElementById('film-title').textContent;
+  player.title = link.dataset.videoTitle;
   player.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
   player.allowFullscreen = true;
   player.referrerPolicy = 'strict-origin-when-cross-origin';
-  player.src = `https://www.youtube-nocookie.com/embed/${film.dataset.videoId}?autoplay=1&playsinline=1&hl=${document.documentElement.lang}`;
-  film.replaceWith(player);
+  player.src = `https://www.youtube-nocookie.com/embed/${link.dataset.videoId}?autoplay=1&playsinline=1&hl=${document.documentElement.lang}`;
+  link.before(player);
   player.focus();
-});
+}
+for (const link of document.querySelectorAll('a[data-video-id]')) {
+  link.addEventListener('click', playVideo);
+  const faq = link.closest('details');
+  faq?.addEventListener('toggle', () => {
+    if (!faq.open) faq.querySelector('.film iframe')?.remove();
+  });
+}
