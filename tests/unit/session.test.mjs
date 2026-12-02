@@ -46,6 +46,7 @@ function sessionSandbox({ video: props, settings = {}, streams = { "blob:a": 1 }
         const data = Array.from({ length: channels }, () => new Float32Array(length));
         return {
           duration: length / rate, length, sampleRate: rate, numberOfChannels: channels,
+          getChannelData: (channel) => data[channel],
           copyToChannel(source, channel) { if (ArrayBuffer.isView(source)) data[channel].set(source.subarray(0, length)); },
           copyFromChannel(target, channel, from = 0) { target.set(data[channel].subarray(from, from + target.length)); },
         };
@@ -619,6 +620,17 @@ test("with Skip long silences on, a silence the voice is ready after is jumped o
   video.currentTime = 3;
   session.tick();
   assert.equal(video.currentTime, 3, "and it plays this time");
+});
+
+test("cached audio is checked for silence when the setting is enabled during playback", () => {
+  const { session, video, engine } = sessionSandbox({ video: { currentTime: 2.5 } });
+  engine.deliver({ ...spoken(0, [[2, 9]]), streamId: session.workerId });
+  assert.equal(session.chunks.get(0).quiet, undefined, "no scan while the option is off");
+  assert.equal(video.currentTime, 2.5);
+  session.settings.skipSilence = true;
+  session.tick();
+  assert.ok(session.chunks.get(0).quiet.length, "the cached chunk was scanned");
+  assert.ok(Math.abs(video.currentTime - (9 - silence.KEEP_AFTER)) < 0.05, "the same cached chunk can be skipped");
 });
 
 test("silences are not skipped with the setting off, in a silence the user seeked to, during an ad, or before the audio is ready", () => {

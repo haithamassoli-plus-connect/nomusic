@@ -2,8 +2,9 @@
 // stretch of music with no voice becomes silence too, so skipping it skips an
 // intro or an interlude the same way as a pause in the talk.
 //
-// Each chunk is measured once, in frames of OVERLAP_SAMPLES (46 ms; a chunk's
-// own span is a whole number of them), when it arrives. A frame is quiet when
+// Each chunk used by the skip check is measured once, in frames of
+// OVERLAP_SAMPLES (46 ms; a chunk's own span is a whole number of them).
+// A frame is quiet when
 // its loudness is below SILENCE_DB. Quiet runs are kept per chunk in media
 // time; findSkip joins them across neighbouring chunks.
 

@@ -396,8 +396,7 @@ export class Session {
     const buffer = ctx.createBuffer(2, message.left.length, RATE);
     buffer.copyToChannel(message.left, 0);
     buffer.copyToChannel(message.right, 1);
-    const quiet = quietRuns(message.left, message.right, message.k, message.validFrom);
-    this.chunks.set(message.k, { buffer, validFrom: message.validFrom, cut: message.cut, print: message.print, quiet });
+    this.chunks.set(message.k, { buffer, validFrom: message.validFrom, cut: message.cut, print: message.print });
     this.unchecked.delete(message.k);
     this.stats.made++;
     if (DEBUG) {
@@ -526,7 +525,14 @@ export class Session {
     if (video.paused || video.seeking || this.skipping || video.readyState < 3 || !Number.isFinite(video.duration)) return;
     if (video.closest(".ad-showing") || /^\/(shorts|embed)\//.test(location.pathname)) return;
     const time = video.currentTime;
-    const quietOf = (k) => (this.unchecked.has(k) ? undefined : this.chunks.get(k)?.quiet);
+    const quietOf = (k) => {
+      if (this.unchecked.has(k)) return undefined;
+      const chunk = this.chunks.get(k);
+      if (!chunk) return undefined;
+      const { buffer, validFrom } = chunk;
+      chunk.quiet ??= quietRuns(buffer.getChannelData(0), buffer.getChannelData(1), k, validFrom);
+      return chunk.quiet;
+    };
     if (this.letPlay) {
       // Until the user's silence ends: the voice is back, or playback went past its known end.
       const silence = silenceAt(quietOf, time, last, video.duration);
@@ -817,7 +823,9 @@ export class Session {
       chunks: [...this.chunks.keys()].sort((a, b) => a - b),
       holding: this.intent.held,
       lastSkip: this.lastSkip,
-      quiet: [...this.chunks].map(([k, { quiet }]) => [k, quiet.map((run) => run.map((time) => +time.toFixed(2)))]),
+      quiet: [...this.chunks].filter(([, { quiet }]) => quiet).map(([k, { quiet }]) => (
+        [k, quiet.map((run) => run.map((time) => +time.toFixed(2)))]
+      )),
       wantsPlay: this.intent.wantsPlay,
       context: this.graph?.ctx.state ?? null,
       originalGain: originalGain(this.graph),
