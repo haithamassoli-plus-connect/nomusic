@@ -32,6 +32,13 @@ test("residue below the level is quiet; quiet speech above it is not", () => {
   assert.equal(quietRuns(soft, soft, 0, 0).length, 0);
 });
 
+test("varying speech below the absolute threshold keeps its words and its long pause is still found", () => {
+  const samples = voice(0, [[4, 8]]).map(sample => 0.02 * sample); // voiced frames at about -54 dBFS
+  const runs = quietRuns(samples, samples, 0, 0);
+  assert.equal(runs.length, 1);
+  assert.ok(near(runs[0][0], 4) && near(runs[0][1], 8), JSON.stringify(runs));
+});
+
 test("a long silence is skipped after a moment of it, to just before the voice", () => {
   const runs = new Map([[0, [[2, 9]]]]);
   const quietOf = (k) => runs.get(k);

@@ -4,20 +4,20 @@
 //
 // Each chunk used by the skip check is measured once, in frames of
 // OVERLAP_SAMPLES (46 ms; a chunk's own span is a whole number of them).
-// A frame is quiet when
-// its loudness is below SILENCE_DB. Quiet runs are kept per chunk in media
-// time; findSkip joins them across neighbouring chunks.
+// The quiet threshold can move down for a low, varying signal. findSkip joins
+// quiet runs from neighbouring chunks in media time.
 
 import { chunkIndex, chunkStart, OVERLAP_SAMPLES, RATE, STRIDE_SAMPLES } from "./grid.js";
 
-// ponytail: one fixed level for every video. Below the voice of quiet speech,
-// above what is left of loud music (about 43 dB under it). A level relative to
-// each video's speech is the upgrade if quiet recordings get skipped.
 export const SILENCE_DB = -50;
 export const SILENCE_MIN = 3; // seconds of silence before any of it is skipped
 export const KEEP_BEFORE = 0.4; // seconds of the silence heard before a skip
 export const KEEP_AFTER = 0.4; // and left before the voice comes back
-const LEVEL = (10 ** (SILENCE_DB / 20)) ** 2;
+const power = (db) => 10 ** (db / 10);
+const LEVEL = power(SILENCE_DB);
+const LEVEL_FLOOR = power(-80);
+const MIN_LEVEL_RANGE = power(10);
+const BELOW_SIGNAL = power(-12);
 const FRAME = OVERLAP_SAMPLES;
 
 // Quiet runs [from, to] in media time in chunk k's own span (from its start,
@@ -29,22 +29,33 @@ const FRAME = OVERLAP_SAMPLES;
 export function quietRuns(left, right, k, validFrom) {
   const start = chunkStart(k);
   const first = Math.max(0, Math.ceil(((validFrom - start) * RATE) / FRAME));
-  const frames = Math.min(STRIDE_SAMPLES, left.length) / FRAME;
+  const frames = Math.floor(Math.min(STRIDE_SAMPLES, left.length, right.length) / FRAME);
+  if (first >= frames) return [];
+  const levels = new Float64Array(frames - first);
+  for (let f = first; f < frames; f++) {
+    let sum = 0;
+    let count = 0;
+    for (let i = f * FRAME, end = i + FRAME; i < end; i++) {
+      const rise = k > 0 && f === 0 ? (i + 0.5) / FRAME : 1;
+      if (rise < 0.1) continue; // too faded to tell
+      sum += (left[i] * left[i] + right[i] * right[i]) / (rise * rise);
+      count += 2;
+    }
+    levels[f - first] = sum / count;
+  }
+  // Follow a quiet but varying signal. Use a percentile so a brief loud frame
+  // does not raise the threshold over the quieter speech around it. A steady
+  // residue under the absolute floor still counts as quiet.
+  const sorted = levels.slice().sort();
+  const background = sorted[Math.floor(sorted.length * 0.2)];
+  const signal = sorted[Math.floor(sorted.length * 0.85)];
+  const threshold = signal > background * MIN_LEVEL_RANGE
+    ? Math.max(LEVEL_FLOOR, Math.min(LEVEL, signal * BELOW_SIGNAL))
+    : LEVEL;
   const runs = [];
   let from = -1;
   for (let f = first; f <= frames; f++) {
-    let quiet = false;
-    if (f < frames) {
-      let sum = 0;
-      let count = 0;
-      for (let i = f * FRAME, end = i + FRAME; i < end; i++) {
-        const rise = k > 0 && f === 0 ? (i + 0.5) / FRAME : 1;
-        if (rise < 0.1) continue; // too faded to tell
-        sum += (left[i] * left[i] + right[i] * right[i]) / (rise * rise);
-        count += 2;
-      }
-      quiet = sum / count < LEVEL;
-    }
+    const quiet = f < frames && levels[f - first] < threshold;
     if (quiet && from < 0) from = f;
     else if (!quiet && from >= 0) {
       runs.push([start + (from * FRAME) / RATE, start + (f * FRAME) / RATE]);
