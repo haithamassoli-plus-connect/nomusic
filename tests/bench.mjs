@@ -206,7 +206,7 @@ async function main() {
   const path = resolve(values.out ?? join(WORK, "results", `bench-${startedAt.replaceAll(":", "-")}.json`));
   const pairs = planPairs(scenarios, labels, settings.rounds);
   const report = {
-    schemaVersion: 1, startedAt, finishedAt: null,
+    schemaVersion: 2, startedAt, finishedAt: null,
     host: { platform: process.platform, release: release(), architecture: process.arch, cpu: cpus()[0]?.model, node: process.version },
     browser: { executable: FIREFOX || chromePath() },
     settings, builds, scenarios, pairs,

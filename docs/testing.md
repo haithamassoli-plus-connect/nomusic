@@ -187,8 +187,8 @@ attempt's observations. The audio clock measures the first output sample
 at or above −60 dBFS on the recorder's mono mix after the trusted click.
 For seeks, it measures after the `seeked` event and a 40 ms guard for the
 outgoing audio fade. The resulting times estimate rendering at the audio
-graph. Playback resume measures when the video clock advances 80 ms from
-the landed position. Hold intervals come from Musicless pausing and releasing
+graph. Playback resume measures 80 ms of media advance after processed audio
+returns, so a picture that moves briefly before a hold is not counted as resumed. Hold intervals come from Musicless pausing and releasing
 playback. A hold still in progress at the end of an attempt has a null end
 and a duration through the last observation. Per-window worker timings
 appear when the build emits them. Use content with audible processed output

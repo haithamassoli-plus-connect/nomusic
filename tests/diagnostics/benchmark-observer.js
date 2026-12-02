@@ -39,13 +39,14 @@ class BenchmarkObservation {
         seek.landedAt = this.video.currentTime;
       }
     });
-    // A buffered seek may never fire a new "playing" event. Observe a small
-    // advance from the landed position even when the video kept playing.
+    // Some seeks briefly advance the video before a processing hold. Count
+    // resume only once the clock is moving with processed audio again.
     this.timer = setInterval(() => {
       const seek = this.seeks.at(-1);
       if (this.session.disposed) clearInterval(this.timer);
-      if (seek?.seekedMs != null && seek.playbackResumeMs === null &&
-          !this.video.paused && !this.video.seeking && this.video.currentTime >= seek.landedAt + RESUME_ADVANCE) {
+      if (seek?.audioPosition != null && seek.playbackResumeMs === null &&
+          !intent.held && !this.video.paused && !this.video.seeking &&
+          this.video.currentTime >= seek.audioPosition + RESUME_ADVANCE) {
         seek.playbackResumeMs = this.elapsed() - seek.startMs;
       }
     }, 20);
@@ -58,7 +59,7 @@ class BenchmarkObservation {
   seek(target) {
     this.seeks.push({
       target, from: this.video.currentTime, startMs: this.elapsed(), seekedMs: null,
-      landedAt: null, playbackResumeMs: null, firstProcessedAudioMs: null,
+      landedAt: null, playbackResumeMs: null, firstProcessedAudioMs: null, audioPosition: null,
     });
     this.video.currentTime = target;
   }
@@ -79,6 +80,7 @@ class BenchmarkObservation {
     for (let i = first; i < samples.length; i++) {
       if (Math.abs(samples[i]) >= SIGNAL) {
         phase.firstProcessedAudioMs = blockMs + i * sampleMs - startMs;
+        if (seek) seek.audioPosition = this.video.currentTime;
         return;
       }
     }
