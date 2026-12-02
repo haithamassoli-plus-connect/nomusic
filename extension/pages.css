@@ -188,6 +188,10 @@ h1:focus-visible {
 
 /* ---- the toolbar popup ---- */
 .popup { width: 352px; max-width: 100%; --gutter: 16px; }
+/* On touch devices Safari presents the popup in a sheet with its own width. */
+@media (pointer: coarse) {
+  .popup { min-width: 100%; }
+}
 @media (max-width: 335px) {
   .popup { --gutter: 8px; }
 }

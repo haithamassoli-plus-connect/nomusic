@@ -69,8 +69,10 @@ h1 span { color: #777065; }
 [dir=rtl] :is(.play-icon, .arrow) { transform: scaleX(-1); }
 .free { margin-top: 10px; font-size: 14px; color: var(--muted); }
 .film-section h2 { margin-bottom: 12px; font-size: 17px; letter-spacing: -.25px; }
+.video { margin: 0; }
 .film { position: relative; aspect-ratio: 16/9; background: var(--ink); border-radius: 12px; overflow: hidden; isolation: isolate; }
 .film iframe, .film-play img { display: block; width: 100%; height: 100%; border: 0; }
+.film iframe + .film-play { display: none; }
 .film-play img { position: absolute; inset: 0; z-index: -1; }
 .film-play { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 10px; padding: 0 16px 34px; color: var(--paper); text-decoration: none; font-size: 13px; }
 .film-play:focus-visible { outline-color: var(--paper); outline-offset: -8px; border-radius: 12px; }
@@ -98,6 +100,11 @@ h1 span { color: #777065; }
 .plus::after { height: 12px; border-left: 1px solid; left: 5.5px; }
 .faq-list details[open] .plus::after { display: none; }
 details p { max-width: 650px; font-size: 15px; line-height: 1.75; color: var(--muted); padding: 0 26px 21px 0; }
+/* Linking inside the answer lets the browser open the details, including without JS. */
+#android-setup { scroll-margin-block-start: 4rem; }
+.tutorial { max-width: max(200px, 50svh); margin: 0 auto 21px; }
+.tutorial .film { aspect-ratio: 9 / 16; }
+.tutorial .film-play { background: linear-gradient(to top, rgb(0 0 0 / 80%), transparent 30%); }
 .footer { margin-top: 90px; padding-block: 28px 36px; display: flex; justify-content: space-between; gap: 18px; align-items: baseline; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
 .footer nav { flex-wrap: wrap; gap: 6px 22px; font-size: 13px; }
 .footer nav a[aria-current] { color: var(--ink); }
@@ -149,6 +156,15 @@ details p { max-width: 650px; font-size: 15px; line-height: 1.75; color: var(--m
   .page .lead { font-size: 17px; }
   .page p { font-size: 16px; }
   .page h2 { margin-top: 38px; }
+}
+@media (max-width: 480px) {
+  .stores { column-gap: 6px; }
+  .stores .button { gap: 4px; padding-inline: 8px; font-size: 14px; }
+  .stores .button svg { width: 16px; height: 16px; }
+  .stores .button .arrow { display: none; }
+}
+@media (max-width: 359px) {
+  .stores .button svg { display: none; }
 }
 @media (max-width: 360px) {
   .film-play { gap: 4px; padding-bottom: 6px; }

@@ -18,6 +18,7 @@ for the capture memory tests.
 """
 
 import json
+import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -130,14 +131,11 @@ for name, extra in (("muxed", ["-bf", "0"]), ("muxed-gap", [])):
     run("-i", str(folder / "media.mp4"), "-map", "0:a", "-c", "copy", str(folder / "audio.mp4"))
 run("-i", str(src), *limit, *VIDEO, "-c:a", "aac", "-movflags", "+faststart", str(out / "progressive.mp4"))
 
-# Encrypted audio (Opus in fragmented MP4, Common Encryption): the player plays it
-# with a ClearKey license; Musicless sees an encrypted sample entry and must stop.
+# FFmpeg 6.1 omits the per-fragment encryption data Chrome needs to play the
+# original. Use the same generated ClearKey clip as the demuxer tests.
 folder = out / "drm"
 folder.mkdir(parents=True, exist_ok=True)
-run("-i", str(out / "webm-opus" / "audio.webm"), "-map", "0:a", "-c:a", "copy", "-f", "mp4",
-    "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "2000000",
-    "-encryption_scheme", "cenc-aes-ctr", "-encryption_key", CLEARKEY["key"], "-encryption_kid", CLEARKEY["kid"],
-    str(folder / "media.mp4"))
+shutil.copyfile(HERE / "unit/fixtures/encrypted.mp4", folder / "media.mp4")
 (folder / "player.json").write_text(json.dumps({"mode": "bytes", "mime": 'audio/mp4; codecs="opus"', "url": "media.mp4",
                                                 "clearkey": CLEARKEY}))
 print("built", out)
