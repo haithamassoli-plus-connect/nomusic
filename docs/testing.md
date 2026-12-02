@@ -193,6 +193,32 @@ Short's own buttons, and in an embedded player it joins the top row of
 buttons. Run it after YouTube changes its player. (The local test page has no
 YouTube controls, so `local.mjs` covers the corner button instead.)
 
+## Compare two website builds
+
+Build each checkout with `npm run build:landing`. Start its local preview on
+a separate port, then pass the English audio-tool URLs and the same MP3 or
+M4A files to the paired Chrome benchmark:
+
+```sh
+# In the baseline checkout
+PORT=8840 npm run preview:landing
+# In the candidate checkout
+PORT=8842 npm run preview:landing
+# In the checkout with the benchmark
+node tests/landing-benchmark.mjs 'http://127.0.0.1:8840/en/#files' \
+  'http://127.0.0.1:8842/en/#files' ./speech.m4a ./speech-over-music.mp3
+```
+
+The benchmark alternates the build order and reports one JSON record per
+attempt. For each file, both builds start with empty browser storage. A second
+attempt in the same context measures reuse from the cache. `BENCH_ROUNDS`
+sets the number of pairs (default 2), and `BENCH_WARM=0` runs cold attempts
+only. The time to first output comes from the first positive processing
+progress after the worker receives the run request. The model request list
+contains the response's declared byte size when available. Use it to check
+whether the separator was requested, and use the landing test suite to
+check the output for leaked music.
+
 ## Android playback
 
 On a phone, open a YouTube video with sound on and test music removal at
