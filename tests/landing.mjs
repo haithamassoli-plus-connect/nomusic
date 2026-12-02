@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import puppeteer from 'puppeteer-core';
 import { chromePath } from '../tools/chrome.mjs';
-import { MODEL_URL, MODEL_SHA256, CACHE_NAME } from '../landing/audio/config.js';
+import { MODEL_URL, MODEL_SHA256, CACHE_NAME, SPLEETER_URL, SPLEETER_SHA256 } from '../landing/audio/config.js';
 import { content, stores } from '../landing/content.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -19,6 +19,28 @@ const ffmpeg = args => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args]);
 const probe = path => JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', path], { encoding: 'utf8' }));
 execFileSync(process.execPath, ['landing/build.mjs'], { cwd: root, stdio: 'inherit' });
 execFileSync(python, [join(root, 'tests/synth.py'), join(work, 'voice-and-music.wav'), '30', '--music-db', '0']);
+// The same generated voice and music at different RMS ratios, with the voice
+// reference scaled by the same gain as the loud mix.
+execFileSync(python, ['-c', `
+import sys
+from pathlib import Path
+import numpy as np
+sys.path.insert(0, sys.argv[1])
+import synth
+work = Path(sys.argv[2])
+voice = np.repeat(synth.voice(24)[:, None], 2, axis=1) * 0.5
+music = synth.music(24) * 0.5
+scale = np.linalg.norm(voice) / np.linalg.norm(music)
+loud_music = music * scale * 10 ** (14 / 20)
+gain = 0.9 / np.abs(voice + loud_music).max()
+synth.write(str(work / 'loud-music.wav'), (voice + loud_music) * gain)
+synth.write(str(work / 'clean-voice.wav'), voice)
+np.savez(work / 'voice-fixtures.npz', loud_voice=voice * gain, clean=voice,
+         quiet=voice + music * scale * 10 ** (-30 / 20), instrumental=music)
+`, join(root, 'tests'), work]);
+for (const name of ['loud-music', 'clean-voice']) {
+  ffmpeg(['-i', join(work, name + '.wav'), '-c:a', 'libmp3lame', '-b:a', '192k', join(work, name + '.mp3')]);
+}
 ffmpeg(['-i', join(work, 'voice-and-music.wav'), '-c:a', 'libmp3lame', '-b:a', '192k', join(work, 'voice-and-music.mp3')]);
 ffmpeg(['-i', join(work, 'voice-and-music.wav'), '-ar', '48000', '-c:a', 'aac', '-b:a', '192k', join(work, 'voice-and-music.m4a')]);
 ffmpeg(['-i', join(work, 'voice-and-music.wav'), '-t', '3', '-ar', '22050', '-ac', '1', '-c:a', 'libmp3lame', join(work, 'mono.mp3')]);
@@ -27,7 +49,9 @@ ffmpeg(['-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono', '-t', '601', '-c:a', 'l
 writeFileSync(join(work, 'broken.mp3'), 'Not an MP3');
 // The offline reference runs the exact model file the browser downloads from R2.
 const modelPath = join(work, 'model.onnx');
+const spleeterPath = join(root, 'extension/model/spleeter-2stems.onnx');
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+assert.equal(sha256(readFileSync(spleeterPath)), SPLEETER_SHA256, 'The offline Spleeter file matches the browser pin');
 if (!existsSync(modelPath) || sha256(readFileSync(modelPath)) !== MODEL_SHA256) {
   const response = await fetch(MODEL_URL);
   assert.equal(response.status, 200, 'The website model is published in R2');
@@ -85,9 +109,11 @@ await page.evaluateOnNewDocument(() => {
         self.fetch = async (...args) => {
           const url = String(args[0]);
           self.postMessage({type: 'test-fetch', url});
-          if (url.endsWith('.onnx') && mode.holdModel) return new Promise(() => {});
-          if (url.endsWith('.onnx') && mode.failModel) return new Response('Network failure', {status: 503});
-          if (url.endsWith('.onnx') && mode.badModel) return new Response('Damaged bytes');
+          if (url.includes('/models/musicless-') && mode.holdModel) return new Promise(() => {});
+          if (url.includes('/models/musicless-') && mode.failModel) return new Response('Network failure', {status: 503});
+          if (url.includes('/models/musicless-') && mode.badModel) return new Response('Damaged bytes');
+          if (url.includes('/models/spleeter-2stems-') && mode.holdVoice) return new Promise(() => {});
+          if (url.includes('/models/spleeter-2stems-') && mode.failVoice) return new Response('Network failure', {status: 503});
           return realFetch(...args);
         };
         await import(${JSON.stringify(String(url))});`;
@@ -138,6 +164,9 @@ async function download(name, codec, channels = 2, duration = 30) {
 }
 async function mode(value) { await page.evaluate(value => { window.testMode = value; }, value); }
 async function clearCache() { await page.evaluate(name => caches.delete(name), CACHE_NAME); }
+async function cachedURLs() {
+  return page.evaluate(async name => (await (await caches.open(name)).keys()).map(request => request.url).sort(), CACHE_NAME);
+}
 
 // About, Privacy policy, Terms of use and Contact & support, in both languages.
 // Their text must stay word for word the approved text in the fixture, whose
@@ -419,6 +448,100 @@ assert score > 20, score
   await submit();
   await download('mono-musicless.mp3', 'mp3', 1, 3);
   await page.click('[data-action=reset]');
+
+  await clearCache();
+  await clearEvents();
+  assert.equal((await choose('clean-voice.mp3')).state, 'ready');
+  await submit();
+  assert.ok((await events()).some(event => event.type === 'test-fetch' && event.url === MODEL_URL));
+  assert.ok(!(await events()).some(event => event.type === 'test-fetch' && event.url === SPLEETER_URL));
+  assert.deepEqual(await cachedURLs(), [MODEL_URL]);
+  await page.click('[data-action=reset]');
+  console.log('PASS clean speech uses the website model without downloading Spleeter');
+
+  await clearCache();
+  await clearEvents();
+  await mode({ holdVoice: true });
+  assert.equal((await choose('loud-music.mp3')).state, 'ready');
+  await page.click('[data-action=run]');
+  await page.waitForFunction(url => window.testEvents.some(event => event.type === 'test-fetch' && event.url === url), {}, SPLEETER_URL);
+  assert.deepEqual((await events()).filter(event => event.type === 'test-fetch' && event.url.endsWith('.onnx'))
+    .map(event => event.url), [MODEL_URL, SPLEETER_URL], 'The primary model runs before Spleeter');
+  await mode({});
+  await page.click('[data-action=cancel]');
+  assert.equal((await state(['ready', 'error'])).state, 'ready');
+  assert.deepEqual(await cachedURLs(), [MODEL_URL]);
+  console.log('PASS cancellation during the fallback download keeps the verified primary model');
+
+  await clearEvents();
+  await submit();
+  assert.equal((await events()).filter(event => event.type === 'test-fetch' && event.url === SPLEETER_URL).length, 1);
+  assert.ok((await events()).some(event => event.phase === 'voiceInitialize'));
+  assert.deepEqual(await cachedURLs(), [MODEL_URL, SPLEETER_URL].sort());
+  const restored = await download('loud-music-musicless.mp3', 'mp3', 2, 24);
+  const pcm = (path, name) => ffmpeg(['-i', path, '-ar', '44100', '-ac', '2', '-f', 'f32le', join(work, name + '.f32')]);
+  pcm(restored, 'loud-restored');
+  pcm(join(work, 'loud-music.mp3'), 'loud-input');
+  await page.click('[data-action=reset]');
+
+  await mode({ failVoice: true });
+  await clearEvents();
+  assert.equal((await choose('loud-music.mp3')).state, 'ready');
+  await submit();
+  assert.ok(!(await events()).some(event => event.type === 'test-fetch' && event.url.endsWith('.onnx')));
+  assert.ok((await events()).some(event => event.phase === 'voiceInitialize'));
+  await page.click('[data-action=reset]');
+  console.log('PASS the next worker loads both verified models from CacheStorage');
+
+  await page.evaluate(async ([name, url]) => (await caches.open(name)).delete(url), [CACHE_NAME, SPLEETER_URL]);
+  await clearEvents();
+  assert.equal((await choose('loud-music.mp3')).state, 'ready');
+  await submit();
+  assert.equal((await events()).filter(event => event.type === 'test-fetch' && event.url === SPLEETER_URL).length, 1);
+  assert.ok(!(await events()).some(event => event.phase === 'voiceInitialize'));
+  pcm(await download('loud-music-musicless.mp3', 'mp3', 2, 24), 'loud-primary');
+  await page.click('[data-action=reset]');
+  await mode({});
+  console.log('PASS a failed Spleeter download still exports the primary model output');
+
+  console.log(execFileSync(python, ['-c', `
+import sys
+from pathlib import Path
+import numpy as np
+sys.path.insert(0, sys.argv[1])
+import reference as spleeter
+import website_reference as website
+work, model = Path(sys.argv[2]), sys.argv[3]
+fixtures = np.load(work / 'voice-fixtures.npz')
+def pcm(name):
+    return np.fromfile(work / (name + '.f32'), '<f4').reshape(-1, 2).astype(np.float64)
+def sdr(reference, estimate):
+    n = min(len(reference), len(estimate))
+    return 10 * np.log10(np.sum(reference[:n] ** 2) / (np.sum((reference[:n] - estimate[:n]) ** 2) + 1e-20))
+
+x, voice = pcm('loud-input'), fixtures['loud_voice']
+primary, hybrid, solo = website.voices(x, model), website.voices(x, model, spleeter.MODEL), spleeter.vocals(x)
+restored, failed = pcm('loud-restored'), pcm('loud-primary')
+restored_sdr, failed_sdr = sdr(voice, restored), sdr(voice, failed)
+assert sdr(hybrid, restored) > 20, sdr(hybrid, restored)
+assert website.retained_db(x[:len(failed)], failed) < -35, website.retained_db(x[:len(failed)], failed)
+assert restored_sdr > failed_sdr + 3, (restored_sdr, failed_sdr)
+print(f'PASS loud mix voice SDR (dB), website {sdr(voice, primary):.1f}, fallback {sdr(voice, hybrid):.1f}, Spleeter-only {sdr(voice, solo):.1f}, browser {restored_sdr:.1f}')
+
+for name in ('clean', 'quiet', 'instrumental'):
+    x = fixtures[name]
+    primary, hybrid, solo = website.voices(x, model), website.voices(x, model, spleeter.MODEL), spleeter.vocals(x)
+    assert np.array_equal(primary, hybrid), name
+    if name == 'instrumental':
+        scores = [website.retained_db(x, y) for y in (primary, hybrid, solo)]
+        assert scores[1] < -35, scores
+        metric = 'retained level'
+    else:
+        scores = [sdr(fixtures['clean'], y) for y in (primary, hybrid, solo)]
+        assert scores[1] > scores[2] + 3, scores
+        metric = 'voice SDR'
+    print(f'PASS {name} {metric} (dB), website {scores[0]:.1f}, fallback {scores[1]:.1f}, Spleeter-only {scores[2]:.1f}')
+`, join(root, 'tests'), work, modelPath], { encoding: 'utf8' }).trim());
 
   if (process.env.LANDING_LONG === '1') {
     ffmpeg(['-stream_loop', '19', '-i', join(work, 'voice-and-music.mp3'), '-t', '600', '-c:a', 'copy', join(work, 'ten-minutes.mp3')]);

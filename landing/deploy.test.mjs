@@ -25,11 +25,13 @@ test('live verification refuses a different build before checking its assets', a
   t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({ commit: old, files: [] })));
   await assert.rejects(checkSite('https://example.test', { commit: recent, files: [] }), /must match this checkout/);
 });
-test('model verification rejects damaged bytes and missing CORS', async t => {
+test('model verification rejects the wrong size, damaged bytes and missing CORS', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => new Response('damaged', {
     headers: { 'access-control-allow-origin': '*', 'cache-control': 'public, immutable' },
   }));
-  await assert.rejects(checkModel({ url: 'https://example.test/model.onnx', sha256: '0'.repeat(64) }), /model integrity/);
+  const model = { url: 'https://example.test/model.onnx', sha256: '0'.repeat(64), size: 7 };
+  await assert.rejects(checkModel({ ...model, size: 8 }), /model size/);
+  await assert.rejects(checkModel(model), /model integrity/);
   fetch.mock.mockImplementation(async () => new Response('damaged'));
-  await assert.rejects(checkModel({ url: 'https://example.test/model.onnx', sha256: '0'.repeat(64) }), /model CORS/);
+  await assert.rejects(checkModel(model), /model CORS/);
 });

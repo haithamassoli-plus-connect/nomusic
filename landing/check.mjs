@@ -19,8 +19,9 @@ export async function checkModel(model) {
   assert.ok(['*', SITE].includes(response.headers.get('access-control-allow-origin')), 'R2 model CORS');
   assert.match(response.headers.get('cache-control') || '', /immutable/, 'R2 model caching');
   const bytes = Buffer.from(await response.arrayBuffer());
+  if (model.size !== undefined) assert.equal(bytes.length, model.size, 'R2 model size');
   assert.equal(sha(bytes), model.sha256, 'R2 model integrity');
-  console.log('PASS R2 model: integrity, CORS and immutable caching');
+  console.log('PASS R2 model integrity, CORS and immutable caching:', model.url);
 }
 
 function mime(path) {
@@ -78,8 +79,10 @@ export async function checkSite(site, expected) {
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2);
   const expected = await release();
-  if (args.includes('--model-only')) await checkModel(expected.model);
-  else {
+  if (args.includes('--model-only')) {
+    await checkModel(expected.model);
+    await checkModel(expected.spleeter);
+  } else {
     const site = (args.find(arg => /^https?:\/\//.test(arg)) || SITE).replace(/\/$/, '');
     const attempts = args.includes('--retry') ? 12 : 1;
     for (let attempt = 1; ; attempt++) {

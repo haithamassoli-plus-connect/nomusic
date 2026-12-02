@@ -8,10 +8,13 @@ import { pages, slugs, dated, pageBody, plain } from './pages.mjs';
 import { audioCopy } from './audio/copy.js';
 import { build } from 'esbuild';
 import { copyOrt } from '../tools/fetch-ort.mjs';
+import pins from '../tools/dependencies.json' with { type: 'json' };
+import { SPLEETER_SHA256 } from './audio/config.js';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const repo = resolve(here, '..');
 const out = join(repo, 'dist/landing');
+if (SPLEETER_SHA256 !== pins.model_sha256) throw new Error('The website Spleeter pin must match the extension weights');
 const origin = 'https://musicless.ieasybooks.com';
 const firefoxMinimum = firefoxManifest(manifest).browser_specific_settings.gecko.strict_min_version;
 const escape = s => s.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -228,4 +231,4 @@ ${head({ page: slug, title, description: plain(page.lead), assets: `<link rel="s
 const urls = Object.keys(content).flatMap(lang => ['', ...slugs].map(page => `${origin}/${lang}/${page}`));
 await writeFile(join(out, 'robots.txt'), `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);
 await writeFile(join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map(url => `<url><loc>${url}</loc></url>`).join('')}</urlset>\n`);
-console.log('Built dist/landing (static site and browser audio workers; model fetched from R2 on Submit).');
+console.log('Built dist/landing (static site and browser audio workers; models fetched from R2 when needed).');

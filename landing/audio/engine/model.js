@@ -12,17 +12,29 @@ ort.env.logLevel = 'error';
 // One window's spectrum: [left re, left im, right re, right im] x 513 frames x
 // 2049 bins (../grid.js). The output `y` has the same layout.
 export const SHAPE = [1, 4, 513, 2049];
+const VOICE_SHAPE = [2, 1, 512, 1024];
+const options = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
 
 // bytes: the verified model file. Resolves to { run(spectrum) -> Float32Array }.
 export async function createModel(bytes) {
-  const session = await ort.InferenceSession.create(bytes, {
-    executionProviders: ['wasm'],
-    graphOptimizationLevel: 'all',
-  });
+  const session = await ort.InferenceSession.create(bytes, options);
   return {
     async run(spectrum) {
       const { y } = await session.run({ x: new ort.Tensor('float32', spectrum, SHAPE) });
       return y.data;
+    },
+  };
+}
+
+export async function createVoiceModel(bytes) {
+  // Use the extension's buffer allocation settings on the same single-thread runtime.
+  const session = await ort.InferenceSession.create(bytes, {
+    ...options, freeDimensionOverrides: { num_splits: 1 }, executionMode: 'parallel',
+  });
+  return {
+    async run(magnitude) {
+      const { mask } = await session.run({ x: new ort.Tensor('float32', magnitude, VOICE_SHAPE) });
+      return mask.data;
     },
   };
 }

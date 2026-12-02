@@ -1,59 +1,78 @@
-import { CACHE_NAME, MODEL_BYTES, MODEL_SHA256, MODEL_URL } from './config.js';
+import { CACHE_NAME, SPLEETER_MODEL, WEBSITE_MODEL } from './config.js';
 
-export async function verifyModel(bytes) {
+const pinned = new Set([WEBSITE_MODEL.url, SPLEETER_MODEL.url]);
+
+async function verifyModel(bytes, { sha256, size }) {
+  if (bytes.byteLength !== size) return false;
   const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('') === MODEL_SHA256;
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('') === sha256;
 }
 
-// Only called by Submit, after decode/encode preflight. Cache eviction and private
-// browsing are normal: storage failures must never prevent a run.
-export async function getModel(report) {
-  let cache;
+async function downloadModel(report, { url, size }, idleMs) {
+  const controller = new AbortController();
+  let timer;
+  const resetIdle = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(new Error('Model download stalled')), idleMs);
+  };
   try {
-    cache = await caches.open(CACHE_NAME);
-    const saved = await cache.match(MODEL_URL);
-    if (saved) {
-      report('cached');
-      const bytes = new Uint8Array(await saved.arrayBuffer());
-      if (await verifyModel(bytes)) return bytes;
-      await cache.delete(MODEL_URL);
-    }
-  } catch { /* CacheStorage may be disabled or full. */ }
-
-  report('download', 0);
-  let bytes;
-  try {
-    const response = await fetch(MODEL_URL, { credentials: 'omit' });
+    resetIdle();
+    const response = await fetch(url, { credentials: 'omit', signal: controller.signal });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    // Bound the download even if the CDN sends a bad response. Content-Length
-    // may be a compressed size, so progress counts against the known size.
-    if (Number(response.headers.get('content-length')) > MODEL_BYTES) throw new Error('Unexpected model size');
-    const chunks = [];
+    resetIdle(); // The body gets its own allowance once the headers arrive.
+    if (Number(response.headers.get('content-length')) > size) throw new Error('Unexpected model size');
+    // Content-Length may be compressed. Bound the actual bytes by the model pin.
+    const bytes = new Uint8Array(size);
     let received = 0;
     const reader = response.body.getReader();
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
+      if (!value.byteLength) continue;
+      resetIdle();
+      if (received + value.byteLength > size) throw new Error('Unexpected model size');
+      bytes.set(value, received);
       received += value.byteLength;
-      if (received > MODEL_BYTES) {
-        await reader.cancel();
-        throw new Error('Unexpected model size');
-      }
-      chunks.push(value);
-      report('download', Math.min(99, Math.floor(received / MODEL_BYTES * 100)));
+      report('download', Math.min(99, Math.floor(received / size * 100)));
     }
-    bytes = new Uint8Array(received);
-    let offset = 0;
-    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-  } catch (cause) {
+    return bytes.subarray(0, received);
+  } catch (error) {
+    const cause = controller.signal.reason ?? error;
+    controller.abort();
     throw Object.assign(new Error('model-download', { cause }), { code: 'model-download' });
+  } finally {
+    clearTimeout(timer);
   }
-  report('verify');
-  if (!await verifyModel(bytes)) throw Object.assign(new Error('model-integrity'), { code: 'model-integrity' });
+}
+
+// Cache eviction and private browsing are normal. Storage failures must never
+// prevent a run, and writing either model must keep the other current pin.
+export async function getModel(report, model = WEBSITE_MODEL, idleMs = 60_000) {
+  const { url } = model;
+  let cache;
   try {
-    await cache?.put(MODEL_URL, new Response(bytes, { headers: { 'Content-Type': 'application/octet-stream' } }));
-    // Free the space of earlier models (each has its own URL).
-    for (const request of await cache?.keys() ?? []) if (request.url !== MODEL_URL) await cache.delete(request);
-  } catch { /* Best effort; the verified bytes are ready to use. */ }
+    cache = await caches.open(CACHE_NAME);
+    const saved = await cache.match(url);
+    if (saved) {
+      report('cached');
+      try {
+        const bytes = new Uint8Array(await saved.arrayBuffer());
+        if (await verifyModel(bytes, model)) return bytes;
+      } catch { /* Read failures can be recovered by fetching a fresh copy. */ }
+      await cache.delete(url);
+    }
+  } catch { /* CacheStorage may be unavailable. */ }
+
+  report('download', 0);
+  const bytes = await downloadModel(report, model, idleMs);
+  report('verify');
+  if (!await verifyModel(bytes, model)) throw Object.assign(new Error('model-integrity'), { code: 'model-integrity' });
+  try {
+    // Make space for the new model before attempting to store it.
+    for (const request of await cache?.keys() ?? []) if (!pinned.has(request.url)) await cache.delete(request);
+  } catch { /* Cache cleanup is best effort. */ }
+  try {
+    await cache?.put(url, new Response(bytes, { headers: { 'Content-Type': 'application/octet-stream' } }));
+  } catch { /* The verified bytes are ready to use even if storage is full. */ }
   return bytes;
 }
