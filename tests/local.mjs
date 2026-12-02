@@ -637,19 +637,27 @@ await step("the release build has no diagnostics, and a page cannot start its wo
 async function failsClosed(name, query, variant, expectReason) {
   await step(name, async () => {
     const page = await open(variant, query);
-    await play(page);
-    const state = await waitFor(page, (s) => s.status === "failed", { timeout: 20000, label: "failure" });
-    await sleep(1500);
-    const held = await videoState(page);
-    await chooseRecovery(page, "original");
-    await sleep(2500);
-    const after = await frameState(page);
-    const resumed = await videoState(page);
-    report.record(name,
-      state.failure.reason === expectReason && held.paused && !!state.panel && after.status === "off" && !resumed.paused &&
-        (after.originalGain === null || after.originalGain === 1),
-      { reason: state.failure.reason, message: state.panel, paused_while_failed: held.paused, plays_after_choice: !resumed.paused });
-    await page.close();
+    try {
+      await play(page);
+      const state = await waitFor(page, (s) => s.status === "failed", { timeout: 20000, label: "failure" });
+      await sleep(1500);
+      const held = await videoState(page);
+      await chooseRecovery(page, "original");
+      const playback = await page.waitForFunction((from) => {
+        const video = document.querySelector("video");
+        if (video.error) return { media_error: video.error.message || `Media error ${video.error.code}` };
+        const advanced = video.currentTime - from;
+        if (advanced >= 0.25 && (!video.paused || video.ended)) return { played_after_choice_s: advanced };
+      }, { timeout: 10000 }, held.time);
+      const resumed = await playback.jsonValue();
+      const after = await frameState(page);
+      report.record(name,
+        state.failure.reason === expectReason && held.paused && !!state.panel && !resumed.media_error && after.status === "off" &&
+          (after.originalGain === null || after.originalGain === 1),
+        { reason: state.failure.reason, message: state.panel, paused_while_failed: held.paused, ...resumed });
+    } finally {
+      await page.close();
+    }
   });
 }
 if (h264) await failsClosed("plain MP4 file: fails closed until the user chooses", "", "progressive", "source");

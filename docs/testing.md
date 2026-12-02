@@ -25,6 +25,7 @@ Build the sets as described below.
 | YouTube markup or extension loading | `node controls.mjs` or `node loader.mjs`, plus local checks |
 | Memory lifetime or buffer retention | `MEDIA_SET=synth node memory.mjs` and `node soak.mjs` |
 | Firefox only (an update or removal, the leash) | `FIREFOX=<path> MEDIA_SET=synth QUICK=1 node local.mjs` |
+| Safari only (`safari/`, `safari-silence.js`, WebKit paths) | `npm run unit`, `../scripts/package-safari.sh`, and manual Mac/iPhone/iPad TestFlight pass (see [release.md](release.md#8-apple-app-store-safari-for-mac-iphone-and-ipad)) |
 
 `CHROME=/path/to/browser` selects Chrome, Edge, Brave or Chromium. Set
 `MUSICLESS_NO_SANDBOX=1` for portable browsers or containers that cannot run

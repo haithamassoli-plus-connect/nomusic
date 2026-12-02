@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import puppeteer from 'puppeteer-core';
 import { chromePath } from '../tools/chrome.mjs';
 import { MODEL_URL, MODEL_SHA256, CACHE_NAME } from '../landing/audio/config.js';
+import { content, stores } from '../landing/content.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const work = join(root, 'tests/.work/landing');
@@ -159,6 +160,126 @@ for (const block of readFileSync(join(root, 'tests/fixtures/landing-pages.txt'),
   approved[`${language}/${name}`] = lines.join('\n').replace(/\(tab:(\w+)\)/g, `(/${language}/$1)`);
 }
 
+async function checkStoreButtons() {
+  const mobileChrome = 'Mozilla/5.0 (Linux; Android 10; K) Chrome/152.0.0.0 Mobile Safari/537.36';
+  const mobileFirefox = 'Mozilla/5.0 (Android 13; Mobile; rv:160.0) Gecko/160.0 Firefox/160.0';
+  const profiles = [
+    { ua: mobileFirefox, android: true, preferred: 'Firefox' },
+    { ua: mobileFirefox.replace('Firefox/160', 'Firefox/152'), android: true },
+    { ua: mobileChrome, android: true, preferred: 'Chrome' },
+    { ua: mobileChrome.replace(' K)', ' K; wv)'), android: true },
+    { ua: 'Mozilla/5.0 (Linux; Android 15) Mobile', android: true },
+    { ua: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/152.0.0.0', platform: 'Android', touch: 5, android: true, preferred: 'Chrome' },
+    { ua: 'Mozilla/5.0 (iPhone) CriOS/151.0 Mobile Safari/604.1' },
+    { ua: 'Mozilla/5.0 (Macintosh) Chrome/152.0.0.0', touch: 5 },
+    { ua: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/152.0.0.0', preferred: 'Chrome' },
+    { ua: 'Mozilla/5.0 (X11; Linux x86_64) Firefox/160.0', preferred: 'Firefox' },
+  ];
+  for (const profile of profiles) {
+    const tab = await browser.newPage();
+    await tab.setViewport({ width: 360, height: 800 });
+    await tab.evaluateOnNewDocument(({ ua, platform, touch }) => {
+      Object.defineProperties(navigator, {
+        userAgent: { value: ua }, maxTouchPoints: { value: touch || 0 },
+        userAgentData: { value: { platform } },
+      });
+    }, profile);
+    for (const [lang, copy] of Object.entries(content)) {
+      await tab.goto(`http://127.0.0.1:${port}/${lang}/`);
+      const buttons = await tab.$$eval('.stores a', links => links.map(link => ({
+        store: link.dataset.store, href: link.href, text: link.innerText.trim(), preferred: link.classList.contains('preferred'),
+      })));
+      assert.equal(buttons.length, 2);
+      const { android, preferred } = profile;
+      assert.equal(await tab.$eval('.free a', link => link.hash), '#android-setup');
+      const firefoxFirst = preferred === 'Firefox' || (android && !preferred);
+      assert.deepEqual(buttons.map(b => b.store), firefoxFirst ? ['firefox', 'chrome'] : ['chrome', 'firefox'], profile.ua);
+      assert.deepEqual(buttons.map(b => b.preferred), [Boolean(preferred), false], profile.ua);
+      for (const button of buttons) {
+        const isFirefox = button.store === 'firefox';
+        assert.equal(button.href, stores[button.store]);
+        let label = isFirefox ? copy.firefoxStore : copy.chromeStore;
+        if (button.preferred) label = copy.install.replace('{browser}', preferred);
+        assert.equal(button.text, label, profile.ua);
+      }
+      for (const width of [320, 360, 390, 412]) {
+        await tab.setViewport({ width, height: 800 });
+        const fits = await tab.$$eval('.stores a', async links => {
+          await document.fonts.ready;
+          const [first, second] = links.map(link => link.getBoundingClientRect());
+          return first.top === second.top && first.height >= 44 && second.height >= 44;
+        });
+        assert.ok(fits, lang + ' store buttons fit one row at ' + width + 'px: ' + profile.ua);
+      }
+      await tab.setViewport({ width: 360, height: 800 });
+      if (android) {
+        await tab.$$eval('[data-youtube-questions] details', rows => rows.forEach(row => { row.open = true; }));
+        assert.ok(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), lang + ' Android FAQs fit the screen');
+      }
+    }
+    await tab.close();
+  }
+  console.log('PASS Android and desktop store URLs, button order, labels and mobile FAQ layout in both languages');
+}
+
+async function checkAndroidGuide() {
+  const tab = await browser.newPage();
+  try {
+    for (const [lang, video] of [['en', 'Ax8_m3MRzTw'], ['ar', 'wFPQmvZWeNg']]) {
+      const url = `http://127.0.0.1:${port}/${lang}/`;
+      await tab.goto(url);
+      assert.equal(await tab.$eval('#android-setup', answer => answer.closest('details').open), false);
+      await tab.click('.free a');
+      await tab.waitForSelector('details[open] #android-setup', { visible: true });
+      assert.equal(await tab.$eval('.tutorial .film-play', link => link.href), 'https://www.youtube.com/shorts/' + video);
+      await tab.$eval('.tutorial img', async img => {
+        img.scrollIntoView();
+        await img.decode();
+      });
+      const box = el => {
+        const { width, height } = el.getBoundingClientRect();
+        return { width, height };
+      };
+      for (const viewport of [{ width: 390, height: 844 }, { width: 640, height: 320 }]) {
+        await tab.setViewport(viewport);
+        const { width, height } = await tab.$eval('.tutorial .film-play', box);
+        assert.ok(Math.abs(width / height - 9 / 16) < 0.01, 'Portrait tutorial at ' + viewport.width + 'px');
+      }
+      const posterSize = await tab.$eval('.tutorial .film-play', box);
+      assert.equal(await tab.$('iframe'), null, 'Opening the guide loads no player');
+      await tab.click('#film .film-play');
+      await tab.waitForSelector('#film iframe');
+      await tab.click('.tutorial .film-play');
+      const player = await tab.waitForSelector('details[open] iframe');
+      await tab.waitForSelector('.tutorial .film-play', { hidden: true });
+      assert.equal(await tab.$('#film iframe'), null, 'Starting the tutorial stops the overview');
+      await tab.waitForSelector('#film .film-play', { visible: true });
+      assert.equal(await player.evaluate(el => new URL(el.src).pathname), '/embed/' + video);
+      assert.deepEqual(await player.evaluate(box), posterSize, 'The player fills the portrait poster frame');
+      await tab.$eval('#android-setup', answer => answer.closest('details').querySelector('summary').click());
+      await tab.waitForFunction(() => !document.querySelector('.tutorial iframe'));
+      await tab.click('.free a');
+      await tab.waitForSelector('details[open] .tutorial .film-play', { visible: true });
+      for (const section of ['.tutorial', '#film']) {
+        await tab.click(section + ' .film-play');
+        await tab.waitForSelector(section + ' iframe');
+        await tab.click('#files-tab');
+        await tab.waitForSelector('#files-panel', { visible: true });
+        assert.equal(await tab.$('.film iframe'), null, 'Switching to Files stops ' + section);
+        await tab.click('#youtube-tab');
+        assert.equal(await tab.$eval('#android-setup', answer => answer.closest('details').open), true, 'Returning to YouTube keeps the guide open');
+        await tab.waitForSelector(section + ' .film-play', { visible: true });
+      }
+      await tab.click('#files-tab');
+      await tab.goto(url + '#android-setup');
+      await tab.waitForSelector('[data-youtube-questions]:not([hidden]) details[open] #android-setup', { visible: true });
+      await tab.reload();
+      await tab.waitForSelector('details[open] #android-setup', { visible: true });
+    }
+  } finally { await tab.close(); }
+  console.log('PASS Android guide links, localized setup videos and deep links in both languages');
+}
+
 async function checkTextPages() {
   const pagePaths = ['en', 'ar'].flatMap(language => textPages.map(name => `${language}/${name}`));
   assert.deepEqual(Object.keys(approved).sort(), [...pagePaths].sort(), 'The fixture has every page in both languages');
@@ -234,6 +355,8 @@ async function checkTextPages() {
 }
 
 try {
+  await checkStoreButtons();
+  await checkAndroidGuide();
   await checkTextPages();
   await page.goto(`http://127.0.0.1:${port}/en/#files`);
   await state(['empty']);

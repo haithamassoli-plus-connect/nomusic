@@ -91,17 +91,18 @@ domain. A request may need to wait briefly for the domain's certificate.
 
 ## Automatic deployments
 
-On a push to main, or CI manually dispatched on main by AliOsm, the production
-job waits for both the extension tests and the website hosting checks. It
-builds exactly the tested commit, fetches its restricted token via
+On a push to main or a manual CI dispatch on main, by AliOsm or IbraheemTuffaha,
+the production job waits for both the extension tests and the website hosting
+checks. It builds exactly the tested commit, fetches its restricted token via
 `ieasybooks/vault`, and deploys with the full commit SHA as its version message.
 
 The token is unique to Musicless. It can edit only `musicless-web`, cannot
 create/delete Workers, and has no access to other apps, R2 uploads or DNS.
 The vault allows only `ieasybooks/musicless`, main, `ci.yml`, push/manual
-events, AliOsm and the `production` environment. PR jobs never receive it.
-Other actors' pushes still run tests but do not deploy; Ali can dispatch CI
-on main afterwards.
+events, runs started by AliOsm or IbraheemTuffaha and the `production`
+environment. PR jobs never receive it. The deploy job's `if` in `ci.yml` names
+the same two people, so change both lists together. Other people's pushes still
+run tests but do not deploy; Ali or Ibraheem can dispatch CI on main afterwards.
 
 Main CI runs are serialized and a new push does not interrupt a deployment.
 Before uploading, the job compares its commit with the live version: newer

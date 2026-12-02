@@ -10,23 +10,37 @@
 // a crash), so a quiet worker is pinged; one that does not answer, or cannot
 // go on, is given up and its sessions start again with a new one.
 
-const IDLE_MS = 30 * 1000;
+import { IN_SAFARI } from "./audio.js";
+
+// Shorter on Safari so a tab's dedicated model worker (~250-340 MiB) is freed
+// promptly once idle, reducing iOS Jetsam pressure when several tabs are open.
+const IDLE_MS = IN_SAFARI ? 10 * 1000 : 30 * 1000;
 const CONNECT_MS = 10 * 1000; // a new worker says it is connected well within this
 const PING_MS = 2000; // a worker quiet this long is asked whether it is still there
 const SILENT_MS = 15 * 1000; // longer than the worker ever stays busy before answering
 
 // The hidden frame takes a port only with a secret from extension storage,
-// which pages cannot read (a page can load the frame itself). background.js
-// makes it; it is asked for at the moment of use and never kept here.
-function handshake(frame, origin, port) {
-  let asked;
+// which pages cannot read (a page can load the frame itself). Reading storage
+// directly avoids waking an idle background script on every page; background.js
+// remains the sole serialized writer when storage is still empty.
+async function getEngineToken() {
   try {
-    asked = chrome.runtime.sendMessage({ type: "engine-token" });
+    const { engineToken } = await chrome.storage.local.get("engineToken");
+    if (engineToken) return engineToken;
   } catch {
-    return; // the extension was updated or removed under this page
+    // Fall through to background.js.
   }
-  asked.then((answer) => {
-    if (answer?.token) frame.contentWindow?.postMessage({ type: "musicless-port", token: answer.token }, origin, [port]);
+  try {
+    const answer = await chrome.runtime.sendMessage({ type: "engine-token" });
+    return answer?.token ?? null;
+  } catch {
+    return null; // the extension was updated or removed under this page
+  }
+}
+
+function handshake(frame, origin, port) {
+  getEngineToken().then((token) => {
+    if (token) frame.contentWindow?.postMessage({ type: "musicless-port", token }, origin, [port]);
   }, () => {});
 }
 
