@@ -168,14 +168,16 @@ and, if needed, `--media-dir DIR`. The manifest is a JSON array like this.
     "variant": "mp4-aac",
     "seeks": [10, 38, 6],
     "playSeconds": 6,
-    "aheadSeconds": 30
+    "aheadSeconds": 30,
+    "playbackRate": 2
   }
 ]
 ```
 
 `media` and `variant` select the fixture's `<media>/<variant>/player.json`.
 Use a segmented Media Source variant with an audio track. Seek positions,
-`playSeconds` and `aheadSeconds` are in seconds. An empty `seeks` array
+`playSeconds` and `aheadSeconds` are in seconds. `playbackRate` defaults to 1
+and accepts values from 0.25 to 2. An empty `seeks` array
 measures startup and play-through alone. The fixture must have enough media
 beyond each target to finish the script. Use `youtube.mjs` for live YouTube
 checks.

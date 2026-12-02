@@ -58,7 +58,7 @@ function readScenarios(path, mediaDir) {
   const names = new Set();
   const hashes = new Map();
   return entries.map((entry) => {
-    const { name, media, variant, seeks, playSeconds = 6, aheadSeconds = 30 } = entry ?? {};
+    const { name, media, variant, seeks, playSeconds = 6, aheadSeconds = 30, playbackRate = 1 } = entry ?? {};
     if (!fixtureName(name) || !fixtureName(media) || !fixtureName(variant) || names.has(name)) {
       throw new Error("scenarios need distinct name, media and variant identifiers (letters, digits, underscores, dots and hyphens)");
     }
@@ -66,6 +66,9 @@ function readScenarios(path, mediaDir) {
     if (!Array.isArray(seeks) || seeks.some((target) => !Number.isFinite(target) || target < 0) ||
         !Number.isFinite(playSeconds) || playSeconds < BETWEEN_SECONDS || !Number.isFinite(aheadSeconds) || aheadSeconds <= 0) {
       throw new Error(`${name}: expected a seeks array of nonnegative seconds, playSeconds >= 1 and aheadSeconds > 0`);
+    }
+    if (!Number.isFinite(playbackRate) || playbackRate < 0.25 || playbackRate > 2) {
+      throw new Error(`${name}: playbackRate must be between 0.25 and 2`);
     }
     const dir = join(mediaDir, media, variant);
     const config = readJson(join(dir, "player.json"));
@@ -80,7 +83,7 @@ function readScenarios(path, mediaDir) {
       const files = config.tracks.flatMap((track) => [track.init, ...track.segments.map(({ url }) => url)]);
       hashes.set(dir, fingerprint(dir, ["player.json", ...files]));
     }
-    return { name, media, variant, seeks, playSeconds, aheadSeconds, mediaSha256: hashes.get(dir) };
+    return { name, media, variant, seeks, playSeconds, aheadSeconds, playbackRate, mediaSha256: hashes.get(dir) };
   });
 }
 
@@ -126,7 +129,11 @@ async function runAttempt(build, scenario, origin, { headless, timeoutMs }, numb
       { timeout: timeoutMs, label: "local media to be ready" });
     const initial = await debugRequest(page, "state");
     if (initial?.status !== "off") throw new Error(`expected Musicless off before the click, got ${initial?.status ?? "no session"}`);
-    await page.evaluate(() => { document.querySelector("video").play().catch(() => {}); });
+    await page.evaluate((rate) => {
+      const video = document.querySelector("video");
+      video.playbackRate = rate;
+      video.play().catch(() => {});
+    }, scenario.playbackRate);
     await until(page, (seconds) => {
       const video = document.querySelector("video");
       return !video.paused && video.currentTime >= seconds;
