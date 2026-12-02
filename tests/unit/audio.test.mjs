@@ -6,6 +6,7 @@ import { load } from "./sandbox.mjs";
 
 const FIREFOX = "moz-extension://id/";
 const CHROME = "chrome-extension://id/";
+const SAFARI = "safari-web-extension://id/";
 
 // A gain that logs its automation, and what it connects to on its context.
 class GainNode {
@@ -20,14 +21,18 @@ class GainNode {
     this.context.edges.push(`${this.name} -> ${next.name}`);
     return next;
   }
+  disconnect() {
+    this.disconnected = true;
+  }
 }
 
 // A copy of Musicless (audio.js) in the browser `base` names. Its context's
 // clock reads 10; `videos` are the page's.
-function copyOf(base, { failing = false, videos = [], AudioContext } = {}) {
+function copyOf(base, { failing = false, videos = [], AudioContext, navigator = {} } = {}) {
   AudioContext ??= class {
     constructor() {
       this.currentTime = 10;
+      this.state = "running";
       this.destination = { name: "speakers" };
       this.edges = [];
       this.gains = ["original", "output", "leash"];
@@ -37,10 +42,13 @@ function copyOf(base, { failing = false, videos = [], AudioContext } = {}) {
       return new GainNode(this, "video");
     }
     createGain() { return new GainNode(this, this.gains.shift()); }
+    close() { this.state = "closed"; return Promise.resolve(); }
+    resume() { this.state = "running"; return Promise.resolve(); }
   };
   return load("audio.js", {
-    AudioContext, GainNode, XPCNativeWrapper: (value) => value, window: { addEventListener() {} },
+    AudioContext, GainNode, Event, XPCNativeWrapper: (value) => value, window: { addEventListener() {} },
     chrome: { runtime: { getURL: (path) => base + path } }, document: { querySelectorAll: () => videos },
+    navigator,
   });
 }
 
@@ -160,4 +168,105 @@ test("Chrome leaves nothing on the video and takes nothing over", () => {
   const chrome = copyOf(CHROME);
   chrome.adopt(marked);
   assert.equal(chrome.audioContext().edges.length, 0, "nothing routed");
+});
+
+test("in Safari, routing skips createMediaElementSource, sets audioSession playback, and drives native silence directly", () => {
+  const navigator = { audioSession: { type: "auto" } };
+  const element = { ...video(), muted: false, dataset: {} };
+  const safari = copyOf(SAFARI, { failing: true, navigator, videos: [element] });
+  const graph = safari.routeElement(element);
+  assert.equal(navigator.audioSession.type, "playback");
+  assert.equal(graph.element, null, "createMediaElementSource was not called");
+  assert.equal(graph.original, null, "no fake GainNode");
+  assert.equal(safari.originalGain(graph), 1);
+
+  // Silencing mutes natively and snapshots logical user mute state.
+  safari.setOriginalAudible(graph, false);
+  assert.equal(element.muted, true, "native audio muted directly");
+  assert.equal(element.dataset.musiclessNativeSilence, "1");
+  assert.equal(element.dataset.musiclessUserMuted, "0");
+  assert.equal(safari.originalGain(graph), 0);
+  assert.equal(safari.isMuted(element), false, "logical mute reflects unmuted user");
+
+  // User mutes via page shim (safari-silence.js sets dataset.musiclessUserMuted = "1").
+  element.dataset.musiclessUserMuted = "1";
+  assert.equal(safari.isMuted(element), true);
+
+  // Restoring respects the user's logical mute state and cleans up dataset flags.
+  safari.setOriginalAudible(graph, true);
+  assert.equal(element.dataset.musiclessNativeSilence, undefined);
+  assert.equal(element.dataset.musiclessUserMuted, undefined);
+  assert.equal(element.muted, true, "user mute preference preserved on restore");
+  assert.equal(safari.originalGain(graph), 1);
+
+  // Releasing a disposed Safari route disconnects output and clears the cache.
+  safari.releaseRoute(element);
+  assert.equal(graph.output.disconnected, true);
+  const fresh = safari.routeElement(element);
+  assert.notEqual(fresh, graph, "reattached video gets a fresh route");
+});
+
+test("in Safari, interrupted audio refreshes AudioContext via DOM query, rebinds active/reattached videos, and survives constructor errors", () => {
+  const navigator = { audioSession: { type: "auto" } };
+  const contexts = [];
+  let failNextContext = false;
+  const videos = [];
+  class FakeContext {
+    constructor() {
+      if (failNextContext) throw new Error("iOS context limit");
+      this.state = "running";
+      this.closed = false;
+      this.resumed = 0;
+      this.destination = { name: "speakers" };
+      this.edges = [];
+      contexts.push(this);
+    }
+    createGain() { return new GainNode(this, "output"); }
+    close() { this.closed = true; this.state = "closed"; return Promise.resolve(); }
+    resume() { this.resumed++; this.state = "running"; return Promise.resolve(); }
+  }
+  const safari = copyOf(SAFARI, { AudioContext: FakeContext, navigator, videos });
+  const attached = { ...video(), muted: false, dataset: {} };
+  const detached = { ...video(), muted: false, dataset: {} };
+  videos.push(attached);
+
+  const attachedGraph = safari.routeElement(attached);
+  const detachedGraph = safari.routeElement(detached);
+  attachedGraph.output.gain.value = 0.7;
+  assert.equal(contexts.length, 1);
+
+  // Healthy running context is not torn down on resumeAudio().
+  safari.resumeAudio();
+  assert.equal(contexts.length, 1);
+
+  // Interrupted context is refreshed on resumeAudio().
+  contexts[0].state = "interrupted";
+  navigator.audioSession.type = "auto";
+  safari.resumeAudio();
+  assert.equal(contexts.length, 2, "created a fresh AudioContext");
+  assert.equal(contexts[0].closed, true, "closed stale AudioContext");
+  assert.equal(attachedGraph.ctx, contexts[1], "connected video rebound to fresh AudioContext");
+  assert.equal(attachedGraph.output.context, contexts[1]);
+  assert.equal(attachedGraph.output.gain.value, 0.7, "preserved output gain level");
+  assert.equal(navigator.audioSession.type, "playback");
+  assert.equal(contexts[1].resumed, 1);
+
+  // A video detached during refresh and later reattached rebinds cleanly rather than staying on a closed context.
+  const rebound = safari.routeElement(detached);
+  assert.equal(rebound, detachedGraph);
+  assert.equal(rebound.ctx, contexts[1], "reattached video rebound to current AudioContext");
+
+  // Guard against AudioContext constructor throwing; resumeAudio() still tries resuming the old interrupted context.
+  failNextContext = true;
+  contexts[1].state = "interrupted";
+  assert.equal(safari.refreshSafariAudio(), contexts[1], "returns existing context on throw");
+  const beforeResumes = contexts[1].resumed;
+  safari.resumeAudio();
+  assert.equal(contexts[1].resumed, beforeResumes + 1, "falls back to resume() when replacement fails");
+});
+
+test("Chrome does not touch navigator.audioSession", () => {
+  const navigator = { audioSession: { type: "auto" } };
+  copyOf(CHROME, { navigator }).audioContext();
+  assert.equal(navigator.audioSession.type, "auto");
 });

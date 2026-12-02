@@ -24,7 +24,7 @@ class Port {
   postMessage(message) { this.sent.push(message); }
 }
 
-function workerSandbox({ supported = true, configure = null } = {}) {
+function workerSandbox({ supported = true, configure = null, safari = false } = {}) {
   let now = 0;
   const timers = new Set();
   const decoders = [];
@@ -77,10 +77,12 @@ function workerSandbox({ supported = true, configure = null } = {}) {
     clearTimeout: (timer) => timers.delete(timer),
     setInterval: (fn, ms) => { const timer = { fn, at: now + ms, every: ms }; timers.add(timer); return timer; },
     clearInterval: (timer) => timers.delete(timer),
+    URL,
     self: {},
   };
   Object.assign(env, load("model-client.js", env));
-  load("tab-worker.js", env);
+  const workerUrl = `${safari ? "safari-web-extension" : "chrome-extension"}://id/tab-worker.js`;
+  load("tab-worker.js", env, { rewrite: (source) => source.replaceAll("import.meta.url", JSON.stringify(workerUrl)) });
   const content = new Port();
   const modelPort = new Port();
   const w = {
@@ -653,4 +655,22 @@ test("a failed model connection rejects subsequent work and reports failure once
   assert.equal(w.runs().length, 0);
   assert.equal(w.errors().filter(message => message.fatal).length, 1);
   assert.equal(w.content.sent.filter(message => message.type === "model").length, 0);
+});
+
+test("in Safari, seeking back more than 3 minutes into still-buffered audio keeps separating while bytes stay capped at 16 MiB", async () => {
+  const w = workerSandbox({ safari: true });
+  w.start(); w.ready();
+  w.stream(1);
+  w.feed(1, 250);
+  w.want(1, [{ k: 19, from: 225 }], { position: 230 });
+  await w.advance();
+  w.answer();
+  await w.advance();
+  w.want(1, [{ k: 2, from: 24 }], { position: 30 });
+  await w.advance();
+  assert.equal(w.runs().length, 2, "backward seek to 30 s still separates without re-append");
+  const frames = (from, count, size) => Array.from({ length: count }, (_, i) => ({ time: from + i * 0.02, duration: 0.02, data: new Uint8Array(size) }));
+  w.addRaw(1, frames(300, 24, 2 ** 20)); // 24 MiB of frames ahead of playhead
+  await w.advance();
+  assert.ok(w.held(1).bytes <= 16 * 2 ** 20, `${w.held(1).bytes / 2 ** 20} MiB`);
 });

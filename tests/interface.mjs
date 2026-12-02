@@ -332,6 +332,57 @@ try {
     assert(await page.evaluate(() => window.ui.played && window.ui.liked));
   });
 
+  await step("the recovery dialog floats above the mobile watch touch overlay, takes taps, and hides when scrolled offscreen", async () => {
+    await playerUI(page);
+    await page.evaluate(() => {
+      const { control, session, host } = window.ui;
+      const container = document.createElement("div");
+      container.id = "player-container-id";
+      container.style.cssText = "position:relative;width:640px;height:360px";
+      host.id = "movie_player";
+      host.style.zIndex = "0";
+      host.replaceWith(container);
+      container.append(host);
+      const overlay = document.createElement("ytm-watch-player-controls");
+      overlay.style.cssText = "position:absolute;inset:0;z-index:5";
+      overlay.innerHTML = '<div class="player-controls-top"></div>';
+      container.append(overlay);
+      session.status = "failed";
+      session.failure = window.ui.createFailure("slow");
+      session.retry = () => { window.ui.retried = true; };
+      control.position(host);
+      control.render();
+    });
+    const mounted = await page.evaluate(() => ({
+      dialogParent: document.querySelector(".musicless-dialog")?.parentElement === document.body,
+      scrimParent: document.querySelector(".musicless-scrim")?.parentElement === document.body,
+      floating: document.querySelector(".musicless-dialog")?.classList.contains("musicless-dialog--floating") &&
+        document.querySelector(".musicless-scrim")?.classList.contains("musicless-scrim--floating"),
+    }));
+    assert.deepEqual(mounted, { dialogParent: true, scrimParent: true, floating: true });
+    await page.click('.musicless-dialog__action[data-action="retry"]');
+    assert(await page.evaluate(() => window.ui.retried === true));
+    // Scrolling the failed mobile player out of view hides its floating dialog and scrim.
+    const hiddenOffscreen = await page.evaluate(() => {
+      const container = document.querySelector("#player-container-id");
+      container.style.marginTop = "2000px";
+      window.ui.control.positionPanel();
+      return {
+        dialog: document.querySelector(".musicless-dialog").style.visibility,
+        scrim: document.querySelector(".musicless-scrim").style.visibility,
+      };
+    });
+    assert.deepEqual(hiddenOffscreen, { dialog: "hidden", scrim: "hidden" });
+    // Transitioning an open mobile dialog to generic float() removes the scrim completely.
+    const scrimAfterFloat = await page.evaluate(() => {
+      const container = document.querySelector("#player-container-id");
+      container.style.marginTop = "0";
+      window.ui.control.float();
+      return document.querySelector(".musicless-scrim");
+    });
+    assert.equal(scrimAfterFloat, null);
+  });
+
   await step("the mobile audio frame has a box without obscuring the page or taking taps", async () => {
     await playerUI(page);
     const state = await page.evaluate(() => {
