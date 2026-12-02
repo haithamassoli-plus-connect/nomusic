@@ -133,7 +133,7 @@ with it on over the same 12 minutes.)
 
 ## Paired browser benchmark
 
-Compare two or three built extension directories on the same local Media
+Compare two to four built extension directories on the same local Media
 Source fixtures. Use an extension folder from a worktree or an unpacked
 Musicless package with its JavaScript sources, model and runtime. The benchmark
 installs a disposable copy of each build and rebuilds its content script with
@@ -151,8 +151,11 @@ after one second of original playback, then seeks to 12, 42 and 8 seconds.
 The player buffers 30 seconds ahead, so the script exercises seeks both
 within and beyond the initial buffer and finishes with six seconds of
 media advance after the final seek. For a smoke check, pass the same directory
-under both labels. Use an even number of rounds for two builds or a multiple
-of six for three builds to balance the order. The attempts run sequentially,
+under both labels. Use a multiple of two, six or four rounds for two, three
+or four builds, respectively, to balance each build's position and its
+immediate predecessor within the round. To measure the individual and
+combined effects of two changes, pass the baseline, each change on its own
+and the combined build in one run. The attempts run sequentially,
 each in a fresh browser profile with automatic removal off. Musicless is
 enabled through the player button. Use `CHROME` or `FIREFOX` to pick the browser,
 and `--headed` to show its window.

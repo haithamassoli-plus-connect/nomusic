@@ -9,7 +9,7 @@ import { chromePath, clickButton, debugRequest, FIREFOX, launch, newPage, sleep,
 import { serve } from "./serve.mjs";
 
 const HELP = `Usage: node bench.mjs --build baseline=/path/to/extension --build candidate=/path/to/extension [options]
-  --build LABEL=DIR   Two or three extension directories. The first is the baseline.
+  --build LABEL=DIR   Two to four extension directories. The first is the baseline.
   --media-dir DIR    Media directory (default: <work dir>/media)
   --manifest FILE    JSON array of local scenarios (default: synthetic VP9/Opus)
   --rounds N         Repetitions per scenario (default: 2)
@@ -188,7 +188,7 @@ async function main() {
     console.log(HELP.trimEnd());
     return;
   }
-  if (![2, 3].includes(values.build?.length)) throw new Error("pass two or three --build LABEL=DIR arguments (see --help)");
+  if (![2, 3, 4].includes(values.build?.length)) throw new Error("pass two to four --build LABEL=DIR arguments (see --help)");
   const hashes = new Map();
   const builds = values.build.map((spec) => readBuild(spec, hashes));
   const labels = builds.map(({ build }) => build);

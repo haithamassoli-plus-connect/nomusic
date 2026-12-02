@@ -1,9 +1,12 @@
-// Plan the same scenario for every build. With three builds, six rounds
-// balance both position and which build ran immediately before another.
+// Over a full cycle, every build runs equally often in each position and
+// follows every other build equally often within a round.
 export function planPairs(scenarios, labels, rounds) {
-  const [a, b, c] = labels;
-  const orders = c === undefined ? [[a, b], [b, a]] :
-    [[a, b, c], [c, b, a], [b, c, a], [a, c, b], [c, a, b], [b, a, c]];
+  const [a, b, c, d] = labels;
+  const orders = {
+    2: [[a, b], [b, a]],
+    3: [[a, b, c], [c, b, a], [b, c, a], [a, c, b], [c, a, b], [b, a, c]],
+    4: [[a, b, d, c], [b, c, a, d], [c, d, b, a], [d, a, c, b]],
+  }[labels.length];
   return Array.from({ length: rounds }, (_, index) => scenarios.map(({ name }, scenarioIndex) => ({
     scenario: name,
     round: index + 1,

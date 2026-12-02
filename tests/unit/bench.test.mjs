@@ -16,6 +16,17 @@ test("each scenario pairs all builds and rotates run order", () => {
   assert.deepEqual(three.toSorted(), ["abc", "acb", "bac", "bca", "cab", "cba"]);
 });
 
+test("four builds balance position and previous build within four rounds", () => {
+  const labels = ["a", "b", "c", "d"];
+  const orders = planPairs([{ name: "fixture" }], labels, 4)
+    .map(({ arms }) => arms.map(({ build }) => build));
+  for (const index of labels.keys()) {
+    assert.deepEqual(orders.map((order) => order[index]).toSorted(), labels);
+  }
+  const neighbors = orders.flatMap((order) => order.slice(1).map((build, index) => order[index] + build));
+  assert.equal(new Set(neighbors).size, 12);
+});
+
 test("failed and unstarted arms stay in denominators, and retries cannot enter first-attempt deltas", () => {
   const scenarios = [{ name: "synthetic", seeks: [9] }];
   const labels = ["a", "b"];
