@@ -5,6 +5,7 @@ extension/content.bundle.js
 node_modules/
 tests/.venv/
 tests/.work/
+tools/student/.work/
 dist/
 .wrangler/
 

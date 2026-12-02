@@ -1,0 +1,8 @@
+# The student workflow's own environment (tools/student/.venv): research only,
+# nothing here is shipped. onnx and numpy match tools/model-requirements.txt.
+torch==2.15.0
+onnx==1.23.2
+numpy==2.5.4
+onnxruntime==1.31.0
+soundfile==0.14.0
+scipy==1.18.1
