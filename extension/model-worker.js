@@ -27,9 +27,13 @@ function serve(port) {
   };
 }
 
-self.onconnect = (event) => {
-  const connection = event.ports[0];
-  connection.onmessage = ({ data, ports }) => {
-    if (data?.type === "client" && ports[0]) serve(ports[0]);
-  };
+const onClient = ({ data, ports }) => {
+  if (data?.type === "client" && ports[0]) serve(ports[0]);
 };
+
+self.onconnect = (event) => {
+  event.ports[0].onmessage = onClient;
+};
+
+// Dedicated-worker entrypoint for Safari (separator.js).
+self.onmessage = onClient;

@@ -28,7 +28,7 @@ function mime(path) {
     '.html': /text\/html/, '.js': /(?:text|application)\/javascript/,
     '.mjs': /(?:text|application)\/javascript/, '.wasm': /application\/wasm/,
     '.css': /text\/css/, '.json': /application\/json/, '.svg': /image\/svg\+xml/,
-    '.png': /image\/png/, '.woff2': /font\/woff2/, '.xml': /(?:text|application)\/xml/,
+    '.png': /image\/png/, '.webp': /image\/webp/, '.woff2': /font\/woff2/, '.xml': /(?:text|application)\/xml/,
   })[extname(path)];
 }
 
