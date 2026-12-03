@@ -200,12 +200,15 @@ node hover-preview.mjs
 ```
 
 Live smoke test for YouTube thumbnail previews in English and Arabic. It
-tries the first few search results until a preview plays, then checks that
-the Musicless button is fully visible, takes pointer hits, and sits 8 px from
-the top and side opposite the mute and captions controls. It reports missing
-search results, unavailable playback, and placement failures and saves both
-screenshots under `.work/screenshots/` on success. CI uses the local
-`interface.mjs` fixtures for this layout.
+tries the first few rendered search results until a preview plays, then checks
+that the Musicless button is fully visible, takes pointer hits, and sits 8 px
+from the top and side opposite the mute and captions controls. A result that
+leaves the page or never plays is skipped with its reason. Any other error
+stops the test. On success it saves both screenshots under
+`.work/screenshots/`. On failure it saves
+`youtube-hover-preview-<lang>-failure.png` and a `.json` file there with the
+error, page URL, player direction, button and player boxes, and recent page
+errors. CI uses the local `interface.mjs` fixtures for this layout.
 
 ## Android playback
 

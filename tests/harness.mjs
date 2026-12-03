@@ -443,6 +443,29 @@ export function memoryOfBrowser(browser) {
   return { total_mb: mb(procs), extension_mb: mb(procs.filter(isExtensionProcess)) };
 }
 
+// A candidate that cannot be tried (it left the page, has no box, or never
+// started) rather than one that was tried and failed.
+export class Unavailable extends Error {
+  name = "Unavailable";
+}
+
+// Run `attempt` on each candidate in turn and return the first result. A
+// candidate it rejects as Unavailable, or by timing out, is passed over with its
+// reason. Any other error is a real failure and stops the search. When none is
+// available, this throws Unavailable with every reason.
+export async function firstAvailable(candidates, attempt) {
+  const reasons = [];
+  for (const [index, candidate] of candidates.entries()) {
+    try {
+      return await attempt(candidate, index);
+    } catch (error) {
+      if (!(error instanceof Unavailable || error?.name === "TimeoutError")) throw error;
+      reasons.push(`${candidate}: ${error.message}`);
+    }
+  }
+  throw new Unavailable(reasons.length ? reasons.join("; ") : "no candidates");
+}
+
 export class Report {
   constructor(name) {
     this.name = name;

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { Report, debugRequest } from "../harness.mjs";
+import { Report, Unavailable, debugRequest, firstAvailable } from "../harness.mjs";
 
 function page() {
   const listeners = new Set(), timers = new Set(), messages = [];
@@ -47,4 +47,36 @@ test("a report counts any result but a pass as a failure, a skip as neither, and
   }
   assert.deepEqual(report.summary(), { failed: true, text: "1/4 passed, 1 skipped" });
   assert.ok(report.rows.slice(1, 4).every((row) => row.ok === false), "details cannot pass a failure off");
+});
+
+test("firstAvailable passes over unavailable candidates and timeouts, in order", async () => {
+  const tried = [];
+  const timeout = Object.assign(new Error("Waiting failed: 10000ms exceeded"), { name: "TimeoutError" });
+  const result = await firstAvailable(["detached", "slow", "plays", "unused"], async (candidate, index) => {
+    tried.push([candidate, index]);
+    if (candidate === "detached") throw new Unavailable("left the page");
+    if (candidate === "slow") throw timeout;
+    return `${candidate} at ${index}`;
+  });
+  assert.equal(result, "plays at 2");
+  assert.deepEqual(tried, [["detached", 0], ["slow", 1], ["plays", 2]]);
+});
+
+test("firstAvailable names every reason when no candidate is available", async () => {
+  await assert.rejects(
+    firstAvailable(["a", "b"], async (candidate) => { throw new Unavailable(`${candidate} has no box`); }),
+    (error) => error instanceof Unavailable && error.message === "a: a has no box; b: b has no box",
+  );
+  await assert.rejects(firstAvailable([], async () => "never"), { name: "Unavailable", message: "no candidates" });
+});
+
+test("firstAvailable stops at an unexpected error instead of trying the next candidate", async () => {
+  const tried = [];
+  const bug = new TypeError("button is null");
+  await assert.rejects(firstAvailable(["broken", "fine"], async (candidate) => {
+    tried.push(candidate);
+    if (candidate === "broken") throw bug;
+    return candidate;
+  }), (error) => error === bug);
+  assert.deepEqual(tried, ["broken"]);
 });
