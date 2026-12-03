@@ -550,9 +550,11 @@ export class Button {
       this.el.classList.toggle("ytp-button", place === "ytp");
       this.el.dataset.place = place;
       const corner = place === "corner";
-      const rtl = corner && getComputedStyle(host).direction === "rtl";
-      this.el.style.left = rtl ? "8px" : "";
-      this.el.style.right = corner && !rtl ? "8px" : "";
+      // YouTube's hover preview puts mute and captions at the inline end.
+      const preview = host.id === "inline-preview-player";
+      const left = corner && getComputedStyle(host).direction === (preview ? "ltr" : "rtl");
+      this.el.style.left = left ? "8px" : "";
+      this.el.style.right = corner && !left ? "8px" : "";
       this.el.style.display = "";
     } else {
       this.el.remove();
