@@ -47,6 +47,8 @@ try {
       return {
         direction: getComputedStyle(host).direction,
         clickable: getComputedStyle(button).opacity === "1" && button.contains(hit),
+        topInset: Math.round(icon.top - box.top),
+        sideInset: Math.round(Math.min(icon.left - box.left, box.right - icon.right)),
         musicless: side(button),
         mute: side(card.querySelector(".ytmMuteButtonButton")),
         captions: side(card.querySelector(".ytmClosedCaptioningButtonButton")),
@@ -55,6 +57,8 @@ try {
     assert.deepEqual(layout, {
       direction,
       clickable: true,
+      topInset: 8,
+      sideInset: 8,
       musicless: direction === "ltr" ? "left" : "right",
       mute: direction === "ltr" ? "right" : "left",
       captions: direction === "ltr" ? "right" : "left",

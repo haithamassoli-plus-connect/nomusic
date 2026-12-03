@@ -89,8 +89,9 @@ iframe.musicless-engine {
   filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.9)) drop-shadow(0 0 3px rgba(0, 0, 0, 0.5));
   transition: opacity 100ms linear;
 }
-/* In YouTube's players, below their own top-corner buttons. */
-.html5-video-player .musicless-btn[data-place="corner"] { top: 64px; }
+/* The hover preview has room in the opposite corner. Other YouTube players
+   need space above the button for their own controls. */
+.html5-video-player:not(#inline-preview-player) .musicless-btn[data-place="corner"] { top: 64px; }
 /* Hidden with the controls, it is not a target either: a click there goes to
    the video, as on the rest of the picture. */
 .ytp-autohide .musicless-btn[data-place="corner"]:not(:focus-visible) {
