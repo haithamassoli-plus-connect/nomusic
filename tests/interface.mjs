@@ -6,9 +6,10 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  bringToFront, closes, emulateMedia, extensionUrl, frameState, gotoExtensionPage, launch, newPage, Report, setSettings, sleep, until, waitFor,
-  waitForExtensionPage, WORK,
+  bringToFront, closes, emulateMedia, extensionUrl, frameState, gotoExtensionPage, launch, newPage, Report, setSettings, sleep, Unavailable, until,
+  waitFor, waitForExtensionPage, WORK,
 } from "./harness.mjs";
+import { hoverVideo, renderedVideos } from "./youtube-preview.mjs";
 import { serve } from "./serve.mjs";
 
 const report = new Report(process.env.REPORT ?? "interface");
@@ -251,6 +252,42 @@ try {
       return state;
     });
   }
+
+  await step("the hover-preview smoke test finds a result again after YouTube rebuilds it", async () => {
+    const results = await newPage(browser);
+    try {
+      // Fixture results: a hidden copy, two rendered videos and a playlist.
+      await results.setContent(`<style>a { display: block; width: 160px; height: 90px; }</style>
+        <ytd-thumbnail hidden><a href="/watch?v=hidden">hidden</a></ytd-thumbnail>
+        <ytd-thumbnail><a href="/watch?v=first&pp=1">first</a></ytd-thumbnail>
+        <ytd-thumbnail><a href="/watch?v=mix&list=RD1">mix</a></ytd-thumbnail>
+        <ytd-thumbnail><a href="/watch?v=second">second</a></ytd-thumbnail>`);
+      await results.evaluate(() => {
+        window.hovered = [];
+        document.addEventListener("mouseover", (event) => window.hovered.push(event.target.dataset.copy ?? "original"));
+      });
+      const videos = await renderedVideos(results, { timeout: 2000 });
+      // YouTube rebuilds the first result: a new link for the same video, and
+      // the old one gone.
+      await results.evaluate(() => {
+        const old = document.querySelector('a[href^="/watch?v=first"]');
+        old.replaceWith(Object.assign(document.createElement("a"), { href: "/watch?v=first&pp=2", textContent: "first again" }));
+        document.querySelector('a[href^="/watch?v=first"]').dataset.copy = "rebuilt";
+      });
+      const href = await hoverVideo(results, "first");
+      const hovered = await results.evaluate(() => window.hovered);
+      // A video whose result left the page is unavailable, not an error.
+      await results.evaluate(() => document.querySelector('a[href^="/watch?v=second"]').closest("ytd-thumbnail").remove());
+      const missing = await hoverVideo(results, "second").then(() => null, (error) => error);
+      assert.deepEqual(videos, ["first", "second"]);
+      assert.match(href, /\/watch\?v=first&pp=2$/);
+      assert.deepEqual(hovered, ["rebuilt"]);
+      assert.ok(missing instanceof Unavailable, `a removed result gave ${missing}`);
+      return { videos, hovered };
+    } finally {
+      await results.close();
+    }
+  });
 
   for (const layout of ["watch", "ytd-reel-video-renderer", "ytd-reel-video-renderer-cow"]) {
     await step(`the toggle waits for the native controls on ${layout}, including a rebuild`, async () => {

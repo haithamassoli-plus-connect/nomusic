@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { firstAvailable, launch, newPage, Unavailable, useWindowedUserAgent, WORK } from "./harness.mjs";
+import { hoverVideo, renderedVideos } from "./youtube-preview.mjs";
 
 const screenshots = join(WORK, "screenshots");
 await mkdir(screenshots, { recursive: true });
@@ -18,27 +19,12 @@ const page = await newPage(browser);
 const pageErrors = [];
 page.on("pageerror", (error) => pageErrors.push(String(error?.message ?? error).slice(0, 300)));
 const search = "https://www.youtube.com/results?search_query=Tour+of+the+Moon+in+4K";
-// Mixes and playlists can link to /watch too, but use a different preview.
-const thumbnail = ':is(ytd-thumbnail a, a.ytLockupViewModelContentImage)[href^="/watch?v="]:not([href*="&list="])';
 const player = "#inline-preview-player";
 
 async function startPreview(page, lang) {
-  // YouTube keeps some results out of the layout. Tag the first few that have a
-  // box (offscreen is fine: hover() scrolls them into view), and find each one
-  // again by its tag when its turn comes, in case YouTube rebuilt the list.
-  let hrefs;
+  let videos;
   try {
-    const found = await page.waitForFunction((thumbnail) => {
-      for (const old of document.querySelectorAll("[data-musicless-candidate]")) delete old.dataset.musiclessCandidate;
-      const links = [...document.querySelectorAll(thumbnail)].filter((link) => {
-        const { width, height } = link.getBoundingClientRect();
-        return width > 0 && height > 0 && link.checkVisibility({ visibilityProperty: true });
-      }).slice(0, 4);
-      links.forEach((link, index) => { link.dataset.musiclessCandidate = index; });
-      return links.length > 0 && links.map((link) => link.href);
-    }, { timeout: 15000 }, thumbnail);
-    hrefs = await found.jsonValue();
-    await found.dispose();
+    videos = await renderedVideos(page);
   } catch (error) {
     throw new Error(`${lang}: No rendered video thumbnails in YouTube search results at ${page.url()}`, { cause: error });
   }
@@ -46,19 +32,9 @@ async function startPreview(page, lang) {
   // Search ranking and preview availability vary. Try the first few results,
   // then assert placement on the first preview that actually plays.
   try {
-    await firstAvailable(hrefs, async (href, index) => {
+    await firstAvailable(videos, async (id) => {
       await page.mouse.move(1, 1); // leave any earlier preview
-      const link = await page.$(`[data-musicless-candidate="${index}"]`);
-      try {
-        if (!link || !await link.evaluate((el) => el.isConnected && el.getClientRects().length > 0)) {
-          throw new Unavailable("left the results or lost its box");
-        }
-        await link.hover().catch((error) => {
-          throw /detached|not clickable|not visible/i.test(error.message) ? new Unavailable(error.message) : error;
-        });
-      } finally {
-        await link?.dispose();
-      }
+      const href = await hoverVideo(page, id);
       try {
         await page.waitForFunction((player) => {
           const video = document.querySelector(`${player} video`);
@@ -77,7 +53,7 @@ async function startPreview(page, lang) {
     });
   } catch (error) {
     if (!(error instanceof Unavailable)) throw error;
-    throw new Error(`${lang}: None of ${hrefs.length} YouTube search results played a hover preview at ${page.url()}. ${error.message}`, { cause: error });
+    throw new Error(`${lang}: None of ${videos.length} YouTube search results played a hover preview at ${page.url()}. ${error.message}`, { cause: error });
   }
 }
 

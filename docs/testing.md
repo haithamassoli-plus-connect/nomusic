@@ -145,7 +145,8 @@ frame of an embedded player, recovery-dialog keyboard focus, tooltip dismissal,
 stable Shorts button placement and the inline glyph in forced-colors mode.
 The corner fixtures cover both directions for a hover preview and a regular
 player, real clicks, and clearing corner offsets when the button moves into
-native controls. The player UI checks use the real Button module with a fixture
+native controls. A fixture results list checks that the hover-preview smoke
+test skips hidden results and playlists and finds a rebuilt result again. The player UI checks use the real Button module with a fixture
 Session. The return checks install the extension and play synthetic media.
 The Session unit tests also cover retrying a failure in place. Set `PORT` to
 choose a local port, or let the suite choose a free one.
@@ -202,8 +203,9 @@ node hover-preview.mjs
 Live smoke test for YouTube thumbnail previews in English and Arabic. It
 tries the first few rendered search results until a preview plays, then checks
 that the Musicless button is fully visible, takes pointer hits, and sits 8 px
-from the top and side opposite the mute and captions controls. A result that
-leaves the page or never plays is skipped with its reason. Any other error
+from the top and side opposite the mute and captions controls. It finds each
+result again by video before hovering it, in case YouTube rebuilt the list. A
+result that leaves the page or never plays is skipped with its reason. Any other error
 stops the test. On success it saves both screenshots under
 `.work/screenshots/`. On failure it saves
 `youtube-hover-preview-<lang>-failure.png` and a `.json` file there with the
