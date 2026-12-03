@@ -22,6 +22,7 @@ Build the sets as described below.
 | Capture, workers or playback | `MEDIA_SET=synth QUICK=1 node local.mjs` |
 | Consent, settings, recovery, pages or player controls | `node interface.mjs` and QUICK |
 | Release candidate | The browser tests and listening in step 1 of the [release guide](release.md) |
+| YouTube hover-preview placement | `node interface.mjs` and the live smoke test `node hover-preview.mjs` |
 | YouTube markup or extension loading | `node controls.mjs` or `node loader.mjs`, plus local checks |
 | Memory lifetime or buffer retention | `MEDIA_SET=synth node memory.mjs` and `node soak.mjs` |
 | Firefox only (an update or removal, the leash) | `FIREFOX=<path> MEDIA_SET=synth QUICK=1 node local.mjs` |
@@ -140,13 +141,14 @@ node interface.mjs                  # optional argument: /path/to/test-media
 Focused checks in a real browser, using local media and no live YouTube: returning
 from setup while the video is muted, leaving replacement documents alone
 (including after Back/Forward-cache restoration), reloading only the requesting
-frame of an embedded player,
-recovery-dialog keyboard focus, tooltip dismissal, stable Shorts button
-placement and the inline glyph in forced-colors mode. The player UI checks
-use the real Button module with a fixture Session; the return checks install
-the extension and play synthetic media. The Session unit tests also cover
-retrying a failure in place. `PORT` can select a local port; this suite chooses
-a free one by default.
+frame of an embedded player, recovery-dialog keyboard focus, tooltip dismissal,
+stable Shorts button placement and the inline glyph in forced-colors mode.
+The corner fixtures cover both directions for a hover preview and a regular
+player, real clicks, and clearing corner offsets when the button moves into
+native controls. The player UI checks use the real Button module with a fixture
+Session. The return checks install the extension and play synthetic media.
+The Session unit tests also cover retrying a failure in place. Set `PORT` to
+choose a local port, or let the suite choose a free one.
 
 ## YouTube
 
@@ -192,6 +194,18 @@ bar when YouTube wraps its captions button, on Shorts it joins the
 Short's own buttons, and in an embedded player it joins the top row of
 buttons. Run it after YouTube changes its player. (The local test page has no
 YouTube controls, so `local.mjs` covers the corner button instead.)
+
+```sh
+node hover-preview.mjs
+```
+
+Live smoke test for YouTube thumbnail previews in English and Arabic. It
+tries the first few search results until a preview plays, then checks that
+the Musicless button is fully visible, takes pointer hits, and sits 8 px from
+the top and side opposite the mute and captions controls. It reports missing
+search results, unavailable playback, and placement failures and saves both
+screenshots under `.work/screenshots/` on success. CI uses the local
+`interface.mjs` fixtures for this layout.
 
 ## Android playback
 
